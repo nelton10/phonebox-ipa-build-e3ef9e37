@@ -1,0 +1,243 @@
+diff --git a/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift b/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift
+index b9e2823..d6a9afe 100644
+--- a/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift
++++ b/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift
+@@ -56,29 +56,34 @@ final class AgentClient {
+ 
+     /// Forwards one request. Returns nil when no address answered (the caller turns that into the panel's
+     /// usual 503 "offline"). Only GET and POST are accepted.
+-    func request(method: String, pathAndQuery: String, body: Data? = nil, contentType: String? = nil) async -> AgentReply? {
++    func request(method: String, pathAndQuery: String, body: Data? = nil, contentType: String? = nil,
++                 screenCode: String? = nil) async -> AgentReply? {
+         // A request this client never sends is a mistake in the caller, not a computer that doesn't answer: it must
+         // not count towards a switch.
+         let upper = method.uppercased()
+         guard upper == "GET" || upper == "POST", pathAndQuery.hasPrefix("/") else { return nil }
+-        let reply = await send(method: upper, pathAndQuery: pathAndQuery, body: body, contentType: contentType)
++        let reply = await send(method: upper, pathAndQuery: pathAndQuery, body: body, contentType: contentType,
++                               screenCode: screenCode)
+         if reply == nil { activeFailed() } else { activeAnswered() }
+         return reply
+     }
+ 
+     /// `method` is GET or POST and `pathAndQuery` starts with "/" (checked by `request`).
+-    private func send(method upper: String, pathAndQuery: String, body: Data?, contentType: String?) async -> AgentReply? {
++    private func send(method upper: String, pathAndQuery: String, body: Data?, contentType: String?,
++                      screenCode: String?) async -> AgentReply? {
+ 
+         // The cable first, then the addresses from the pairing link. The relay at 127.0.0.1:8767 only
+         // listens while an authenticated USB pipe exists; otherwise the connection is refused at once and
+         // the Wi-Fi address is tried with no noticeable delay.
+         for endpoint in endpoints {
++            guard !Task.isCancelled else { return nil }
+             guard let url = URL(string: "https://\(endpoint.host):\(endpoint.port)\(pathAndQuery)") else { continue }
+             var request = URLRequest(url: url)
+             request.httpMethod = upper
+             // A POST can start a macro or toggle a switch: it gets the agent's long timeout, like on Android.
+             request.timeoutInterval = upper == "POST" ? 30 : 8
+             identify(&request, token: computer.token)
++            if let screenCode { request.setValue(screenCode, forHTTPHeaderField: "X-PhoneBox-Screen-Code") }
+             if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+             if let body { request.httpBody = body }
+ 
+diff --git a/ios/PhoneBox/PhoneBox/RootView.swift b/ios/PhoneBox/PhoneBox/RootView.swift
+index 39d2334..71af03a 100644
+--- a/ios/PhoneBox/PhoneBox/RootView.swift
++++ b/ios/PhoneBox/PhoneBox/RootView.swift
+@@ -34,12 +34,20 @@ private struct PanelScreen: View {
+     let computer: PairedComputer
+     @EnvironmentObject private var pairing: PairingStore
+     @State private var showingOptions = false
++    @State private var showingScreen = false
+     @StateObject private var usbStatus = USBStatus()
+ 
+     var body: some View {
+         VStack(spacing: 0) {
+             HStack {
+                 Spacer(minLength: 0)
++                Button {
++                    showingScreen = true
++                } label: {
++                    Label("Tela", systemImage: "display")
++                        .padding(.horizontal, 8)
++                        .frame(minHeight: 44)
++                }
+                 Button {
+                     showingOptions = true
+                 } label: {
+@@ -64,6 +72,10 @@ private struct PanelScreen: View {
+             ComputerOptionsView(computer: computer, usb: usbStatus)
+                 .environmentObject(pairing)
+         }
++        .fullScreenCover(isPresented: $showingScreen) {
++            ScreenSharingView(computer: computer)
++                .id(computer.id)
++        }
+     }
+ }
+ 
+diff --git a/ios/PhoneBox/PhoneBox/ScreenSharingView.swift b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
+new file mode 100644
+index 0000000..6dcb684
+--- /dev/null
++++ b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
+@@ -0,0 +1,133 @@
++import SwiftUI
++import UIKit
++import PhoneBoxKit
++
++struct ScreenSharingView: View {
++    private enum Mode: String, CaseIterable {
++        case window = "Ver janela do PC"
++        case airPlay = "Espelhar iPad"
++    }
++
++    @Environment(\.dismiss) private var dismiss
++    @Environment(\.scenePhase) private var scenePhase
++    @State private var client: AgentClient
++    @State private var mode = Mode.window
++    @State private var code = ""
++    @State private var viewingCode: String?
++    @State private var frame: UIImage?
++    @State private var status = ""
++
++    init(computer: PairedComputer) {
++        _client = State(initialValue: AgentClient(computer: computer))
++    }
++
++    private var normalizedCode: String {
++        String(code.uppercased().filter { "0123456789ABCDEF".contains($0) })
++    }
++
++    private var activeCode: String? {
++        mode == .window && scenePhase == .active ? viewingCode : nil
++    }
++
++    var body: some View {
++        VStack(spacing: 12) {
++            HStack {
++                Text("Tela").font(.title2.bold())
++                Spacer()
++                Button("Fechar") { dismiss() }.frame(minHeight: 44)
++            }
++            Picker("Modo", selection: $mode) {
++                ForEach(Mode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
++            }
++            .pickerStyle(.segmented)
++
++            if mode == .airPlay {
++                VStack(alignment: .leading, spacing: 12) {
++                    Text("1. No Windows, abra o menu do PhoneBox e escolha Receber tela do iPad (AirPlay).")
++                    Text("2. Inicie o AirPlay no ícone do UxPlay perto do relógio do Windows.")
++                    Text("3. No iPad, abra a Central de Controle → Espelhar a Tela e escolha o receptor.")
++                }
++                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
++            } else if viewingCode != nil {
++                ZStack {
++                    Color.black
++                    if let frame {
++                        Image(uiImage: frame).resizable().scaledToFit().accessibilityLabel("Janela compartilhada do PC")
++                    } else {
++                        Text(status).foregroundStyle(.white).padding().multilineTextAlignment(.center)
++                    }
++                }
++                .frame(maxWidth: .infinity, maxHeight: .infinity)
++                .clipShape(RoundedRectangle(cornerRadius: 10))
++                HStack {
++                    Text(status).font(.footnote).foregroundStyle(.secondary)
++                    Spacer()
++                    Button("Parar de visualizar") { stopViewing() }
++                }
++            } else {
++                VStack(alignment: .leading, spacing: 12) {
++                    Text("No Windows, clique no ícone do PhoneBox perto do relógio. Abra Compartilhar janela com iPad, escolha a janela e digite o código exibido.")
++                    TextField("Código de 12 caracteres", text: $code)
++                        .font(.system(.body, design: .monospaced))
++                        .textFieldStyle(.roundedBorder)
++                        .textInputAutocapitalization(.characters)
++                        .autocorrectionDisabled()
++                        .onSubmit { startViewing() }
++                    Button("Conectar") { startViewing() }
++                        .buttonStyle(.borderedProminent)
++                        .disabled(normalizedCode.count != 12)
++                    if !status.isEmpty {
++                        Text(status).font(.footnote).foregroundStyle(.secondary)
++                    }
++                }
++                .frame(maxWidth: 470)
++                .frame(maxWidth: .infinity, maxHeight: .infinity)
++            }
++        }
++        .padding()
++        .onChange(of: mode) { _ in stopViewing() }
++        .task(id: activeCode) {
++            if let activeCode { await watchWindow(code: activeCode) }
++        }
++    }
++
++    private func startViewing() {
++        guard normalizedCode.count == 12 else { return }
++        status = "Conectando…"
++        viewingCode = normalizedCode
++    }
++
++    private func stopViewing(_ message: String = "") {
++        viewingCode = nil
++        frame = nil
++        status = message
++    }
++
++    @MainActor
++    private func watchWindow(code: String) async {
++        frame = nil
++        status = "Conectando…"
++        while !Task.isCancelled {
++            let reply = await client.request(method: "GET", pathAndQuery: "/api/bridge/screen/frame", screenCode: code)
++            guard !Task.isCancelled, activeCode == code else { return }
++            switch reply?.status {
++            case 200:
++                if let reply, let image = UIImage(data: reply.body) {
++                    frame = image
++                    status = "Ao vivo"
++                } else {
++                    frame = nil
++                    status = "Não foi possível exibir a imagem."
++                }
++            case 403: stopViewing("Código inválido ou conexão sem autorização."); return
++            case 404: stopViewing("Atualize o agente do PhoneBox no Windows para usar esta função."); return
++            case 410: stopViewing("A janela foi fechada ou o compartilhamento terminou. Peça um novo código no PC."); return
++            case 429: break
++            default:
++                frame = nil
++                status = "Janela indisponível. Verifique a conexão ou restaure a janela no Windows."
++            }
++            try? await Task.sleep(nanoseconds: reply?.status == 200 ? 250_000_000 : 750_000_000)
++        }
++    }
++}
+diff --git a/ios/PhoneBox/project.yml b/ios/PhoneBox/project.yml
+index a62c9b9..9f87c32 100644
+--- a/ios/PhoneBox/project.yml
++++ b/ios/PhoneBox/project.yml
+@@ -28,8 +28,8 @@ targets:
+       path: Support/Info.plist
+       properties:
+         CFBundleDisplayName: PhoneBox
+-        CFBundleShortVersionString: "0.1.0"
+-        CFBundleVersion: "1"
++        CFBundleShortVersionString: "0.2.0"
++        CFBundleVersion: "2"
+         LSRequiresIPhoneOS: true
+         UILaunchScreen: {}
+         UIRequiresFullScreen: true
+@@ -51,8 +51,8 @@ targets:
+       base:
+         PRODUCT_BUNDLE_IDENTIFIER: net.oxog.phonebox.ios
+         PRODUCT_NAME: PhoneBox
+-        MARKETING_VERSION: "0.1.0"
+-        CURRENT_PROJECT_VERSION: "1"
++        MARKETING_VERSION: "0.2.0"
++        CURRENT_PROJECT_VERSION: "2"
+         SWIFT_VERSION: "5.0"
+         TARGETED_DEVICE_FAMILY: "1,2"
+         GENERATE_INFOPLIST_FILE: NO

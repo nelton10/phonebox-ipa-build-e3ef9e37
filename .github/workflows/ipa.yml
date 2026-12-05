@@ -3,7 +3,7 @@ name: Build PhoneBox for iPad
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/ipa.yml]
+    paths: [.github/workflows/ipa.yml, phonebox-screen.patch]
   workflow_dispatch:
 
 permissions:
@@ -16,12 +16,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ersinkoc/phonebox
-          ref: 982a32fcfd5caa733b1b741ffad9dde1c12ef061
+          path: build-input
           persist-credentials: false
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ersinkoc/phonebox
+          ref: 982a32fcfd5caa733b1b741ffad9dde1c12ef061
+          path: phonebox
+          persist-credentials: false
+
+      - name: Apply the iPad screen-sharing changes
+        working-directory: phonebox
+        run: git apply --check ../build-input/phonebox-screen.patch && git apply ../build-input/phonebox-screen.patch
+
       - name: Build the arm64 app for a physical device
-        working-directory: ios/PhoneBox
+        working-directory: phonebox/ios/PhoneBox
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -39,7 +49,7 @@ jobs:
             build
 
       - name: Verify the device build and package the IPA
-        working-directory: ios/PhoneBox
+        working-directory: phonebox/ios/PhoneBox
         run: |
           set -euo pipefail
           app=build/Build/Products/Release-iphoneos/PhoneBox.app
@@ -65,12 +75,13 @@ jobs:
           package="$(mktemp -d)"
           mkdir -p "$package/Payload" "$GITHUB_WORKSPACE/dist"
           ditto "$app" "$package/Payload/PhoneBox.app"
+          cp ../../LICENSE "$package/Payload/PhoneBox.app/LICENSE.txt"
           (cd "$package" && zip -qry "$GITHUB_WORKSPACE/dist/PhoneBox.ipa" Payload)
           unzip -tq "$GITHUB_WORKSPACE/dist/PhoneBox.ipa"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: phonebox-ipad
+          name: phonebox-ipad-screen
           path: dist/PhoneBox.ipa
           if-no-files-found: error
           retention-days: 1
