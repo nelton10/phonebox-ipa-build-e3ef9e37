@@ -102,7 +102,7 @@ index c706d4c..6760991 100644
          if (method == "POST") {
              c.doOutput = true
 diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
-index c54aab5..6726b9c 100644
+index c54aab5..c3c5084 100644
 --- a/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
 +++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
 @@ -38,6 +38,8 @@ import android.view.WindowInsets
@@ -127,7 +127,7 @@ index c54aab5..6726b9c 100644
      private lateinit var web: WebView
      /** False when Android could not start its WebView (#385): the activity then only shows why. */
      private val hasWeb get() = ::web.isInitialized
-@@ -476,22 +484,32 @@ class MainActivity : Activity(), SensorEventListener {
+@@ -476,22 +484,38 @@ class MainActivity : Activity(), SensorEventListener {
              runOnUiThread { if (!destroyed) web.evaluateJavascript(js, null) }
          }
  
@@ -137,7 +137,13 @@ index c54aab5..6726b9c 100644
 +            isAllCaps = false
 +            setOnClickListener { startActivity(Intent(this@MainActivity, ScreenActivity::class.java)) }
 +        }
-+        shell.addView(screen, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
++        val pair = Button(this).apply {
++            text = "Parear"
++            isAllCaps = false
++            setOnClickListener { showPairingLinkInput() }
++        }
++        val nativeBar = LinearLayout(this).apply { addView(pair); addView(screen) }
++        shell.addView(nativeBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
 +            gravity = Gravity.END
 +        })
 +        setContentView(shell)
@@ -163,7 +169,37 @@ index c54aab5..6726b9c 100644
  
          with(web.settings) {
              javaScriptEnabled = true
-@@ -988,7 +1006,7 @@ class MainActivity : Activity(), SensorEventListener {
+@@ -564,6 +588,29 @@ class MainActivity : Activity(), SensorEventListener {
+     private fun handlePairingLink(intent: Intent?) {
+         val pairing = AgentLink.PairLink.parse(intent?.data) ?: return
+         intent?.data = null // not again after a configuration change
++        confirmPairing(pairing)
++    }
++
++    private fun showPairingLinkInput() {
++        val input = android.widget.EditText(this).apply {
++            hint = "Cole o link de pareamento do PC"
++            isSingleLine = true
++            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
++        }
++        val dialog = AlertDialog.Builder(this).setTitle("Parear por Wi-Fi")
++            .setView(input)
++            .setPositiveButton("Continuar", null)
++            .setNegativeButton("Cancelar", null)
++            .setOnDismissListener { hideSystemUi() }
++            .show().pairingButtons(pairingContext())
++        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
++            val pairing = AgentLink.PairLink.parse(android.net.Uri.parse(input.text.toString().trim()))
++            if (pairing == null) input.error = "Cole o link completo do PhoneBox."
++            else { dialog.dismiss(); confirmPairing(pairing) }
++        }
++    }
++
++    private fun confirmPairing(pairing: AgentLink.PairLink) {
+         val context = pairingContext()
+         AlertDialog.Builder(this)
+             .setTitle(context.getString(R.string.pair_title))
+@@ -988,7 +1035,7 @@ class MainActivity : Activity(), SensorEventListener {
          }
          // only the panel itself, never a frame: a widget's frame keeps the panel's origin with allow-same-origin if its
          // page navigates to the panel's own address, and the origin rule alone would give that frame the key too
@@ -174,10 +210,10 @@ index c54aab5..6726b9c 100644
      private fun loadPanel() = web.loadUrl("$PANEL_ORIGIN/assets/www/index.html")
 diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt
 new file mode 100644
-index 0000000..32b3210
+index 0000000..17817eb
 --- /dev/null
 +++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,195 @@
 +package net.oxog.phonebox.deskpanel
 +
 +import android.app.Activity
@@ -225,6 +261,11 @@ index 0000000..32b3210
 +        val root = LinearLayout(this).apply {
 +            orientation = LinearLayout.VERTICAL
 +            setPadding(pad, pad, pad, pad)
++            if (Build.VERSION.SDK_INT >= 35) setOnApplyWindowInsetsListener { view, insets ->
++                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
++                view.setPadding(pad + bars.left, pad + bars.top, pad + bars.right, pad + bars.bottom)
++                insets
++            }
 +        }
 +        root.addView(TextView(this).apply { text = "Tela"; textSize = 24f })
 +        root.addView(LinearLayout(this).apply {
@@ -306,11 +347,15 @@ index 0000000..32b3210
 +        if (generation != active || isFinishing) return
 +        executor.execute {
 +            val reply = link.requestScreen(target, code)
-+            val frame = reply.body.use { if (reply.code == 200) BitmapFactory.decodeStream(it) else null }
++            val frame = try { reply.body.use { if (reply.code == 200) BitmapFactory.decodeStream(it) else null } }
++                catch (_: java.io.IOException) { null }
 +            ui.post {
 +                if (generation != active || isFinishing) { frame?.recycle(); return@post }
 +                if (frame != null) { image.setImageBitmap(frame); status.text = "Ao vivo" }
-+                else if (reply.code != 429) image.setImageDrawable(null)
++                else if (reply.code != 429) {
++                    image.setImageDrawable(null)
++                    status.text = "Aguardando imagem…"
++                }
 +                when (reply.code) {
 +                    403 -> stopViewing("Código inválido ou conexão sem autorização.")
 +                    404 -> stopViewing("Use o novo agente do PhoneBox Tela no Windows.")
@@ -366,10 +411,10 @@ index 0000000..32b3210
 +}
 diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenMirrorService.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenMirrorService.kt
 new file mode 100644
-index 0000000..9c91ad1
+index 0000000..41c383d
 --- /dev/null
 +++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenMirrorService.kt
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,168 @@
 +package net.oxog.phonebox.deskpanel
 +
 +import android.app.Activity
@@ -453,7 +498,11 @@ index 0000000..9c91ad1
 +            val source = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2)
 +            reader = source
 +            lastAnswer = SystemClock.elapsedRealtime()
-+            source.setOnImageAvailableListener({ onImage(it, target, code) }, capture)
++            source.setOnImageAvailableListener({
++                try { onImage(it, target, code) }
++                catch (_: RuntimeException) { endWithMessage("Não foi possível capturar a imagem do Android.") }
++                catch (_: java.io.IOException) { endWithMessage("A conexão com o PC foi interrompida.") }
++            }, capture)
 +            display = session.createVirtualDisplay("PhoneBox Tela", captureWidth, captureHeight, metrics.densityDpi,
 +                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, source.surface, null, capture)
 +            if (display == null) error("Monitor de captura indisponível")
