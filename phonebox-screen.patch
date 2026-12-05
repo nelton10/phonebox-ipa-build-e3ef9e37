@@ -1,3 +1,16 @@
+diff --git a/android/app/src/main/assets/www/i18n.js b/android/app/src/main/assets/www/i18n.js
+index 6af0bb8..5453bba 100644
+--- a/android/app/src/main/assets/www/i18n.js
++++ b/android/app/src/main/assets/www/i18n.js
+@@ -16583,6 +16583,8 @@
+   } catch (_) {}
+ 
+   function resolveLang(p) {
++    const nativeOverride = typeof window.__phoneboxLanguageOverride === 'string' && BY_CODE_LOWER.get(window.__phoneboxLanguageOverride.toLowerCase());
++    if (nativeOverride) return nativeOverride;
+     const explicit = typeof p === 'string' && BY_CODE_LOWER.get(p.toLowerCase());
+     if (explicit) return explicit;
+     const navs = Array.isArray(navigator.languages) && navigator.languages.length
 diff --git a/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift b/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift
 index b9e2823..d6a9afe 100644
 --- a/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift
@@ -40,8 +53,143 @@ index b9e2823..d6a9afe 100644
              if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
              if let body { request.httpBody = body }
  
+diff --git a/ios/PhoneBox/PhoneBox/PairConfirmationView.swift b/ios/PhoneBox/PhoneBox/PairConfirmationView.swift
+index e72357b..1f89661 100644
+--- a/ios/PhoneBox/PhoneBox/PairConfirmationView.swift
++++ b/ios/PhoneBox/PhoneBox/PairConfirmationView.swift
+@@ -15,24 +15,24 @@ struct PairConfirmationView: View {
+             Color.black.ignoresSafeArea()
+             ScrollView {
+                 VStack(alignment: .leading, spacing: 20) {
+-                    Text("Pair with this computer?")
++                    Text("Parear com este computador?")
+                         .font(.largeTitle.bold())
+                     Text(link.computerName)
+                         .font(.title2.weight(.semibold))
+ 
+                     Group {
+-                        InfoRow("Addresses", value: link.hosts.joined(separator: ", "))
+-                        InfoRow("Port", value: String(link.port))
++                        InfoRow("Endereços", value: link.hosts.joined(separator: ", "))
++                        InfoRow("Porta", value: String(link.port))
+                     }
+                     .font(.subheadline)
+ 
+                     VStack(alignment: .leading, spacing: 6) {
+-                        Text("Check code")
++                        Text("Código de verificação")
+                             .font(.caption)
+                             .foregroundStyle(.secondary)
+                         Text(link.checkCode)
+                             .font(.system(size: 34, weight: .bold, design: .monospaced))
+-                        Text("This must match the code shown next to the QR code on the computer. If it does not, cancel: the link did not come from your computer.")
++                        Text("Confira se este código é igual ao que aparece ao lado do QR no computador. Se for diferente, cancele o pareamento.")
+                             .font(.footnote)
+                             .foregroundStyle(.secondary)
+                             .fixedSize(horizontal: false, vertical: true)
+@@ -42,7 +42,7 @@ struct PairConfirmationView: View {
+                     .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+ 
+                     VStack(alignment: .leading, spacing: 6) {
+-                        Text("Certificate fingerprint (SHA-256)")
++                        Text("Impressão digital do certificado (SHA-256)")
+                             .font(.caption)
+                             .foregroundStyle(.secondary)
+                         Text(link.fingerprint)
+@@ -51,12 +51,12 @@ struct PairConfirmationView: View {
+                     }
+ 
+                     HStack(spacing: 12) {
+-                        Button("Cancel", role: .cancel, action: onCancel)
++                        Button("Cancelar", role: .cancel, action: onCancel)
+                             .buttonStyle(.bordered)
+                             .controlSize(.large)
+                             .disabled(busy)
+                         Button(action: onConfirm) {
+-                            Text(busy ? "Pairing…" : "Pair")
++                            Text(busy ? "Pareando…" : "Parear")
+                                 .frame(maxWidth: .infinity)
+                         }
+                         .buttonStyle(.borderedProminent)
+@@ -74,7 +74,7 @@ struct PairConfirmationView: View {
+                 Color.black.opacity(0.55).ignoresSafeArea()
+                 VStack(spacing: 12) {
+                     ProgressView().tint(.white)
+-                    Text("Checking the certificate and pairing…")
++                    Text("Verificando o certificado e pareando…")
+                         .font(.footnote)
+                 }
+                 .padding(20)
+diff --git a/ios/PhoneBox/PhoneBox/Pairing/QRScannerView.swift b/ios/PhoneBox/PhoneBox/Pairing/QRScannerView.swift
+index af8f96a..26cec8a 100644
+--- a/ios/PhoneBox/PhoneBox/Pairing/QRScannerView.swift
++++ b/ios/PhoneBox/PhoneBox/Pairing/QRScannerView.swift
+@@ -18,7 +18,7 @@ struct QRScannerSheet: View {
+                     .foregroundStyle(.white)
+                     .padding(16)
+             }
+-            .accessibilityLabel("Cancel")
++            .accessibilityLabel("Cancelar")
+         }
+         .background(Color.black.ignoresSafeArea())
+     }
+@@ -49,7 +49,7 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
+         super.viewDidLoad()
+         view.backgroundColor = .black
+ 
+-        hint.text = "Point the camera at the pairing QR code on the computer."
++        hint.text = "Aponte a câmera para o código QR mostrado no computador."
+         hint.textColor = .white
+         hint.font = .systemFont(ofSize: 15, weight: .medium)
+         hint.numberOfLines = 0
+@@ -93,12 +93,12 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
+                     if granted {
+                         self.startSession()
+                     } else {
+-                        self.showUnavailable("Camera access is off. Allow it in Settings → PhoneBox → Camera, or go back and paste the pairing link.")
++                        self.showUnavailable("Permita o uso da câmera nos Ajustes do iPad ou volte e cole o link de pareamento.")
+                     }
+                 }
+             }
+         default:
+-            showUnavailable("Camera access is off. Allow it in Settings → PhoneBox → Camera, or go back and paste the pairing link.")
++            showUnavailable("Permita o uso da câmera nos Ajustes do iPad ou volte e cole o link de pareamento.")
+         }
+     }
+ 
+@@ -107,7 +107,7 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
+         guard let device = AVCaptureDevice.default(for: .video),
+               let input = try? AVCaptureDeviceInput(device: device),
+               session.canAddInput(input) else {
+-            showUnavailable("No camera is available here. On the Simulator, go back and paste the pairing link instead.")
++            showUnavailable("Câmera indisponível. Volte e cole o link de pareamento.")
+             return
+         }
+ 
+diff --git a/ios/PhoneBox/PhoneBox/Panel/PanelView.swift b/ios/PhoneBox/PhoneBox/Panel/PanelView.swift
+index 5c215d9..fbdb3b7 100644
+--- a/ios/PhoneBox/PhoneBox/Panel/PanelView.swift
++++ b/ios/PhoneBox/PhoneBox/Panel/PanelView.swift
+@@ -76,7 +76,7 @@ struct PanelView: UIViewRepresentable {
+             controller.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+             let languages = Self.languagesJSON()
+             controller.addUserScript(WKUserScript(
+-                source: "window.__phoneboxLanguages = \(languages); window.__phoneboxIOS = true;",
++                source: "window.__phoneboxLanguages = \(languages); window.__phoneboxIOS = true; window.__phoneboxLanguageOverride = 'pt-BR';",
+                 injectionTime: .atDocumentStart,
+                 forMainFrameOnly: true
+             ))
+@@ -131,7 +131,7 @@ struct PanelView: UIViewRepresentable {
+         }
+ 
+         private static func languagesJSON() -> String {
+-            let data = (try? JSONSerialization.data(withJSONObject: Locale.preferredLanguages)) ?? Data("[]".utf8)
++            let data = (try? JSONSerialization.data(withJSONObject: ["pt-BR"])) ?? Data("[]".utf8)
+             return String(data: data, encoding: .utf8) ?? "[]"
+         }
+ 
 diff --git a/ios/PhoneBox/PhoneBox/RootView.swift b/ios/PhoneBox/PhoneBox/RootView.swift
-index 39d2334..71af03a 100644
+index 39d2334..bd9a417 100644
 --- a/ios/PhoneBox/PhoneBox/RootView.swift
 +++ b/ios/PhoneBox/PhoneBox/RootView.swift
 @@ -34,12 +34,20 @@ private struct PanelScreen: View {
@@ -65,6 +213,15 @@ index 39d2334..71af03a 100644
                  Button {
                      showingOptions = true
                  } label: {
+@@ -48,7 +56,7 @@ private struct PanelScreen: View {
+                         .frame(width: 44, height: 44)
+                         .contentShape(Rectangle())
+                 }
+-                .accessibilityLabel("Paired computers")
++                .accessibilityLabel("Computadores pareados")
+             }
+             .padding(.horizontal, 4)
+             .background(.bar)
 @@ -64,6 +72,10 @@ private struct PanelScreen: View {
              ComputerOptionsView(computer: computer, usb: usbStatus)
                  .environmentObject(pairing)
@@ -76,9 +233,78 @@ index 39d2334..71af03a 100644
      }
  }
  
+@@ -121,7 +133,7 @@ private struct ComputerOptionsView: View {
+                                         .font(.caption)
+                                         .foregroundStyle(.secondary)
+                                     if item.id == pairing.preferredID, item.id != computer.id {
+-                                        Text("Your pick: shown again once it answers")
++                                        Text("Computador preferido. Ele volta à tela assim que responder.")
+                                             .font(.caption)
+                                             .foregroundStyle(.orange)
+                                     }
+@@ -140,44 +152,44 @@ private struct ComputerOptionsView: View {
+                     Button {
+                         addingComputer = true
+                     } label: {
+-                        Label("Pair another computer", systemImage: "plus.circle")
++                        Label("Parear outro computador", systemImage: "plus.circle")
+                     }
+                 } header: {
+-                    Text("Computers")
++                    Text("Computadores")
+                 } footer: {
+-                    Text("Tap a computer to show it. When it hasn't answered for 30 seconds, PhoneBox shows another paired computer that answers, and goes back to yours once it answers again. Pair each operating system of a dual-boot PC once (Windows and macOS run separate agents), and the panel follows whichever is running.")
++                    Text("Toque no computador que quer exibir. Se ele ficar 30 segundos sem responder, o PhoneBox mostra outro computador disponível. O painel volta ao computador preferido quando ele responder.")
+                 }
+-                Section("This computer") {
+-                    InfoRow("Name", value: computer.name)
+-                    InfoRow("Addresses", value: computer.hosts.joined(separator: ", "))
+-                    InfoRow("Port", value: String(computer.port))
++                Section("Este computador") {
++                    InfoRow("Nome", value: computer.name)
++                    InfoRow("Endereços", value: computer.hosts.joined(separator: ", "))
++                    InfoRow("Porta", value: String(computer.port))
+                 }
+-                Section("Certificate") {
++                Section("Certificado") {
+                     Text(computer.fingerprint)
+                         .font(.system(.caption, design: .monospaced))
+                         .textSelection(.enabled)
+-                    InfoRow("Check code", value: computer.checkCode)
++                    InfoRow("Código de verificação", value: computer.checkCode)
+                         .font(.system(.body, design: .monospaced))
+                 }
+                 Section {
+-                    InfoRow("USB cable", value: usb.isConnected ? "Connected" : "Not connected")
++                    InfoRow("Cabo USB", value: usb.isConnected ? "Conectado" : "Desconectado")
+                 } footer: {
+-                    Text("The desktop agent carries the cable link automatically; keep it running. USB reuses this pairing's certificate and token, so no Wi-Fi network is needed once the app is paired.")
++                    Text("O agente do computador mantém a conexão por cabo. Depois do primeiro pareamento, o USB reutiliza as credenciais da conexão.")
+                 }
+                 Section {
+-                    Button("Forget this computer", role: .destructive) {
++                    Button("Esquecer este computador", role: .destructive) {
+                         pairing.forget(computer.id)
+                         if pairing.errorMessage == nil { dismiss() }
+                     }
+                 } footer: {
+-                    Text("Pairings live in the iOS Keychain. Forgetting one removes that computer's agent token from this iPhone.")
++                    Text("O pareamento fica guardado nas Chaves do iPad. Esquecer o computador remove a credencial desse dispositivo.")
+                 }
+             }
+-            .navigationTitle("Paired computers")
++            .navigationTitle("Computadores pareados")
+             .navigationBarTitleDisplayMode(.inline)
+             .toolbar {
+                 ToolbarItem(placement: .cancellationAction) {
+-                    Button("Done") { dismiss() }
++                    Button("Concluir") { dismiss() }
+                 }
+             }
+         }
 diff --git a/ios/PhoneBox/PhoneBox/ScreenSharingView.swift b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
 new file mode 100644
-index 0000000..6dcb684
+index 0000000..78196dd
 --- /dev/null
 +++ b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
 @@ -0,0 +1,133 @@
@@ -150,7 +376,7 @@ index 0000000..6dcb684
 +                }
 +            } else {
 +                VStack(alignment: .leading, spacing: 12) {
-+                    Text("No Windows, clique no ícone do PhoneBox perto do relógio. Abra Compartilhar janela com iPad, escolha a janela e digite o código exibido.")
++                    Text("No Windows, clique no ícone do PhoneBox perto do relógio. Abra Compartilhar janela com iPad ou Android, escolha a janela e digite o código exibido.")
 +                    TextField("Código de 12 caracteres", text: $code)
 +                        .font(.system(.body, design: .monospaced))
 +                        .textFieldStyle(.roundedBorder)
@@ -215,29 +441,153 @@ index 0000000..6dcb684
 +        }
 +    }
 +}
+diff --git a/ios/PhoneBox/PhoneBox/UnpairedView.swift b/ios/PhoneBox/PhoneBox/UnpairedView.swift
+index 5725be1..fc4465b 100644
+--- a/ios/PhoneBox/PhoneBox/UnpairedView.swift
++++ b/ios/PhoneBox/PhoneBox/UnpairedView.swift
+@@ -79,20 +79,20 @@ struct UnpairedView: View {
+                 Text("PhoneBox")
+                     .font(.system(size: 34, weight: .bold, design: .rounded))
+             }
+-            Text(addingAnother ? "Pair another computer." : "This iPhone is not paired with a computer yet.")
++            Text(addingAnother ? "Parear outro computador." : "Este iPad ainda não está pareado com um computador.")
+                 .font(.title3.weight(.medium))
+             Text(addingAnother
+-                 ? "Another PC, or the other operating system of a dual-boot PC. The panel switches to whichever paired computer answers."
+-                 : "Pair a computer to show its PhoneBox panel here, full screen.")
++                 ? "Adicione outro PC ou outro sistema operacional do mesmo PC. O painel pode alternar para o computador pareado que estiver disponível."
++                 : "Pareie um computador para abrir o painel do PhoneBox em tela cheia.")
+                 .foregroundStyle(.secondary)
+         }
+     }
+ 
+     private var steps: some View {
+         VStack(alignment: .leading, spacing: 12) {
+-            step(1, "On the computer, open PhoneBox settings → Wi-Fi & Tailscale and switch on “Let the phone connect without the USB cable”.")
+-            step(2, "Choose “Pair a phone over Wi-Fi”. The settings page shows a QR code and a short check code.")
+-            step(3, "Scan the QR code with this iPhone and confirm that the check code matches the one on the computer.")
++            step(1, "No computador, abra as configurações do PhoneBox e ative a conexão sem cabo na seção Wi-Fi e Tailscale.")
++            step(2, "Escolha a opção de parear por Wi-Fi para exibir o QR e o código de verificação.")
++            step(3, "Leia o QR com o iPad e confira se o código de verificação é igual ao que aparece no computador.")
+         }
+         .padding(16)
+         .frame(maxWidth: .infinity, alignment: .leading)
+@@ -130,7 +130,7 @@ struct UnpairedView: View {
+             Button {
+                 showScanner = true
+             } label: {
+-                Label("Scan the pairing QR code", systemImage: "qrcode.viewfinder")
++                Label("Ler o código QR de pareamento", systemImage: "qrcode.viewfinder")
+                     .frame(maxWidth: .infinity)
+                     .padding(.vertical, 4)
+             }
+@@ -140,7 +140,7 @@ struct UnpairedView: View {
+             Button {
+                 showPaste = true
+             } label: {
+-                Label("Paste a pairing link", systemImage: "link")
++                Label("Colar link de pareamento", systemImage: "link")
+                     .frame(maxWidth: .infinity)
+                     .padding(.vertical, 4)
+             }
+@@ -148,7 +148,7 @@ struct UnpairedView: View {
+             .controlSize(.large)
+ 
+             if addingAnother {
+-                Button("Cancel") {
++                Button("Cancelar") {
+                     pairing.errorMessage = nil
+                     onDone()
+                 }
+@@ -159,8 +159,8 @@ struct UnpairedView: View {
+ 
+     private var footer: some View {
+         VStack(alignment: .leading, spacing: 10) {
+-            Text("The iPhone must be on the same Wi-Fi or Tailscale network as the computer. iOS may ask for Local Network access the first time; allow it.")
+-            Text("Pair over Wi-Fi or Tailscale. After pairing, an iPhone can also connect over USB through a desktop agent with iOS USB support. Android-only panel features (light and proximity sensors, phone battery, dictation, haptics, volume-key paging and forced landscape) are not implemented.")
++            Text("Conecte o iPad na mesma rede Wi-Fi ou Tailscale do computador. Se o iPadOS pedir acesso à rede local, permita.")
++            Text("Depois do pareamento por Wi-Fi ou Tailscale, você também pode usar um cabo USB com um agente que ofereça essa conexão para iPadOS.")
+         }
+         .font(.footnote)
+         .foregroundStyle(.secondary)
+@@ -180,28 +180,28 @@ struct UnpairedView: View {
+     private var pasteSheet: some View {
+         CompatNavigation {
+             Form {
+-                Section("Pairing link") {
++                Section("Link de pareamento") {
+                     pasteField
+                         .textInputAutocapitalization(.never)
+                         .autocorrectionDisabled()
+                         .font(.system(.footnote, design: .monospaced))
+                 }
+                 Section {
+-                    Button("Use this link") {
++                    Button("Usar este link") {
+                         let value = pastedLink
+                         showPaste = false
+                         accept(value)
+                     }
+                     .disabled(pastedLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                 } footer: {
+-                    Text("Scanning is easier. The link contains a one-time pairing code, so do not share it.")
++                    Text("O link contém um código de uso único. Use o QR ou cole o link mostrado no computador.")
+                 }
+             }
+-            .navigationTitle("Paste pairing link")
++            .navigationTitle("Colar link de pareamento")
+             .navigationBarTitleDisplayMode(.inline)
+             .toolbar {
+                 ToolbarItem(placement: .cancellationAction) {
+-                    Button("Cancel") { showPaste = false }
++                    Button("Cancelar") { showPaste = false }
+                 }
+             }
+         }
+@@ -211,7 +211,7 @@ struct UnpairedView: View {
+     private func accept(_ value: String) {
+         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+         guard let link = PairLink(urlString: trimmed) else {
+-            pairing.errorMessage = "That is not a PhoneBox pairing link. Scan the QR code shown by the computer, or paste the whole link (it starts with phonebox://pair or https://ersinkoc.github.io/phonebox/pair/)."
++            pairing.errorMessage = "Link de pareamento inválido. Leia o QR mostrado no computador ou cole o link completo do PhoneBox."
+             return
+         }
+         pairing.errorMessage = nil
 diff --git a/ios/PhoneBox/project.yml b/ios/PhoneBox/project.yml
-index a62c9b9..9f87c32 100644
+index a62c9b9..65d37ef 100644
 --- a/ios/PhoneBox/project.yml
 +++ b/ios/PhoneBox/project.yml
-@@ -28,8 +28,8 @@ targets:
+@@ -27,9 +27,10 @@ targets:
+     info:
        path: Support/Info.plist
        properties:
-         CFBundleDisplayName: PhoneBox
+-        CFBundleDisplayName: PhoneBox
 -        CFBundleShortVersionString: "0.1.0"
 -        CFBundleVersion: "1"
-+        CFBundleShortVersionString: "0.2.0"
-+        CFBundleVersion: "2"
++        CFBundleDisplayName: PhoneBox Tela
++        CFBundleDevelopmentRegion: pt-BR
++        CFBundleShortVersionString: "0.2.1"
++        CFBundleVersion: "3"
          LSRequiresIPhoneOS: true
          UILaunchScreen: {}
          UIRequiresFullScreen: true
-@@ -51,8 +51,8 @@ targets:
+@@ -44,15 +45,15 @@ targets:
+           - UIInterfaceOrientationPortraitUpsideDown
+           - UIInterfaceOrientationLandscapeLeft
+           - UIInterfaceOrientationLandscapeRight
+-        NSCameraUsageDescription: PhoneBox scans the pairing QR code that your desktop agent shows.
+-        NSLocalNetworkUsageDescription: PhoneBox connects to your paired computer on the local network or Tailscale.
++        NSCameraUsageDescription: O PhoneBox usa a câmera para ler o código QR de pareamento mostrado no computador.
++        NSLocalNetworkUsageDescription: O PhoneBox se conecta ao computador pareado pela rede local ou pelo Tailscale.
+         ITSAppUsesNonExemptEncryption: false
+     settings:
        base:
          PRODUCT_BUNDLE_IDENTIFIER: net.oxog.phonebox.ios
          PRODUCT_NAME: PhoneBox
 -        MARKETING_VERSION: "0.1.0"
 -        CURRENT_PROJECT_VERSION: "1"
-+        MARKETING_VERSION: "0.2.0"
-+        CURRENT_PROJECT_VERSION: "2"
++        MARKETING_VERSION: "0.2.1"
++        CURRENT_PROJECT_VERSION: "3"
          SWIFT_VERSION: "5.0"
          TARGETED_DEVICE_FAMILY: "1,2"
          GENERATE_INFOPLIST_FILE: NO
