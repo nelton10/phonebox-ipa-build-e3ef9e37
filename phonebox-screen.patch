@@ -322,10 +322,10 @@ index 39d2334..bd9a417 100644
          }
 diff --git a/ios/PhoneBox/PhoneBox/ScreenSharingView.swift b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
 new file mode 100644
-index 0000000..d073f72
+index 0000000..766c3d6
 --- /dev/null
 +++ b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
-@@ -0,0 +1,292 @@
+@@ -0,0 +1,291 @@
 +import SwiftUI
 +import UIKit
 +import PhoneBoxKit
@@ -552,7 +552,7 @@ index 0000000..d073f72
 +    func makeCoordinator() -> Coordinator { Coordinator(self) }
 +
 +    func makeUIView(context: Context) -> UIImageView {
-+        let view = UIImageView()
++        let view = CanvasImageView()
 +        view.clipsToBounds = true
 +        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:))))
 +        view.addGestureRecognizer(UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.right(_:))))
@@ -580,16 +580,9 @@ index 0000000..d073f72
 +        init(_ canvas: ScreenCanvas) { self.canvas = canvas }
 +
 +        private func point(_ gesture: UIGestureRecognizer) -> CGPoint? {
-+            guard let bounds = gesture.view?.bounds else { return nil }
-+            let size = canvas.image.size
-+            guard bounds.width > 0, bounds.height > 0, size.width > 0, size.height > 0 else { return nil }
-+            let sx = bounds.width / size.width, sy = bounds.height / size.height
-+            let scale = canvas.fill ? max(sx, sy) : min(sx, sy)
-+            let width = size.width * scale, height = size.height * scale
-+            let location = gesture.location(in: gesture.view)
-+            let x = (location.x - (bounds.width - width) / 2) / width
-+            let y = (location.y - (bounds.height - height) / 2) / height
-+            return (0...1).contains(x) && (0...1).contains(y) ? CGPoint(x: x, y: y) : nil
++            guard let view = gesture.view else { return nil }
++            return ScreenCoordinates.normalized(gesture.location(in: view), in: view.bounds.size,
++                image: canvas.image.size, fill: canvas.fill)
 +        }
 +
 +        @objc func tap(_ gesture: UITapGestureRecognizer) {
@@ -616,6 +609,12 @@ index 0000000..d073f72
 +            canvas.action(ScreenCommand(kind: "scroll", x: Double(point.x), y: Double(point.y), delta: delta))
 +            gesture.setTranslation(.zero, in: gesture.view)
 +        }
++    }
++}
++
++private final class CanvasImageView: UIImageView {
++    override var intrinsicContentSize: CGSize {
++        CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
 +    }
 +}
 diff --git a/ios/PhoneBox/PhoneBox/UnpairedView.swift b/ios/PhoneBox/PhoneBox/UnpairedView.swift
@@ -730,6 +729,54 @@ index 5725be1..fc4465b 100644
              return
          }
          pairing.errorMessage = nil
+diff --git a/ios/PhoneBox/PhoneBoxKit/Sources/PhoneBoxKit/ScreenCoordinates.swift b/ios/PhoneBox/PhoneBoxKit/Sources/PhoneBoxKit/ScreenCoordinates.swift
+new file mode 100644
+index 0000000..61417ca
+--- /dev/null
++++ b/ios/PhoneBox/PhoneBoxKit/Sources/PhoneBoxKit/ScreenCoordinates.swift
+@@ -0,0 +1,16 @@
++import Foundation
++
++public enum ScreenCoordinates {
++    /// Maps the visible point back to the source image. In fit mode, padding is outside the image.
++    public static func normalized(_ point: CGPoint, in viewport: CGSize, image: CGSize, fill: Bool) -> CGPoint? {
++        guard viewport.width > 0, viewport.height > 0, image.width > 0, image.height > 0 else { return nil }
++        let sx = viewport.width / image.width
++        let sy = viewport.height / image.height
++        let scale = fill ? max(sx, sy) : min(sx, sy)
++        let width = image.width * scale
++        let height = image.height * scale
++        let x = (point.x - (viewport.width - width) / 2) / width
++        let y = (point.y - (viewport.height - height) / 2) / height
++        return (0...1).contains(x) && (0...1).contains(y) ? CGPoint(x: x, y: y) : nil
++    }
++}
+diff --git a/ios/PhoneBox/PhoneBoxKit/Tests/PhoneBoxKitTests/ScreenCoordinatesTests.swift b/ios/PhoneBox/PhoneBoxKit/Tests/PhoneBoxKitTests/ScreenCoordinatesTests.swift
+new file mode 100644
+index 0000000..9f9e8d1
+--- /dev/null
++++ b/ios/PhoneBox/PhoneBoxKit/Tests/PhoneBoxKitTests/ScreenCoordinatesTests.swift
+@@ -0,0 +1,20 @@
++import Foundation
++import XCTest
++@testable import PhoneBoxKit
++
++final class ScreenCoordinatesTests: XCTestCase {
++    private let viewport = CGSize(width: 800, height: 600)
++    private let image = CGSize(width: 1600, height: 800)
++
++    func testFitMapsTheImageAndIgnoresTheBlackBars() {
++        XCTAssertNil(ScreenCoordinates.normalized(CGPoint(x: 400, y: 50), in: viewport, image: image, fill: false))
++        XCTAssertEqual(ScreenCoordinates.normalized(CGPoint(x: 200, y: 300), in: viewport, image: image, fill: false),
++            CGPoint(x: 0.25, y: 0.5))
++    }
++
++    func testFillMapsTheVisibleAreaOfTheCroppedImage() throws {
++        let point = try XCTUnwrap(ScreenCoordinates.normalized(CGPoint(x: 0, y: 300), in: viewport, image: image, fill: true))
++        XCTAssertEqual(point.x, 1.0 / 6, accuracy: 0.001)
++        XCTAssertEqual(point.y, 0.5, accuracy: 0.001)
++    }
++}
 diff --git a/ios/PhoneBox/project.yml b/ios/PhoneBox/project.yml
 index a62c9b9..82c258d 100644
 --- a/ios/PhoneBox/project.yml

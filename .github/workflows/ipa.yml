@@ -30,6 +30,10 @@ jobs:
         working-directory: phonebox
         run: git apply --check ../build-input/phonebox-screen.patch && git apply ../build-input/phonebox-screen.patch
 
+      - name: Test screen sizing and touch coordinates
+        working-directory: phonebox/ios/PhoneBox
+        run: swift test --package-path PhoneBoxKit --filter ScreenCoordinatesTests
+
       - name: Build the arm64 app for a physical device
         working-directory: phonebox/ios/PhoneBox
         run: |
