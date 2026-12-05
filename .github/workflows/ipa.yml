@@ -1,0 +1,76 @@
+name: Build PhoneBox for iPad
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/ipa.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipad:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ersinkoc/phonebox
+          ref: 982a32fcfd5caa733b1b741ffad9dde1c12ef061
+          persist-credentials: false
+
+      - name: Build the arm64 app for a physical device
+        working-directory: ios/PhoneBox
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild \
+            -project PhoneBox.xcodeproj \
+            -scheme PhoneBox \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify the device build and package the IPA
+        working-directory: ios/PhoneBox
+        run: |
+          set -euo pipefail
+          app=build/Build/Products/Release-iphoneos/PhoneBox.app
+          test "$(xcrun lipo -archs "$app/PhoneBox")" = arm64
+          xcrun vtool -show-build "$app/PhoneBox" | tee build/phonebox-platform.txt
+          grep -Eq 'platform[[:space:]]+IOS$' build/phonebox-platform.txt
+          grep -Eq 'minos[[:space:]]+15\.0$' build/phonebox-platform.txt
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], 'rb') as plist_file:
+              app_info = plistlib.load(plist_file)
+
+          assert app_info['CFBundleIdentifier'] == 'net.oxog.phonebox.ios', app_info
+          assert 'iPhoneOS' in app_info['CFBundleSupportedPlatforms'], app_info
+          assert 2 in app_info['UIDeviceFamily'], app_info
+          assert app_info['MinimumOSVersion'] == '15.0', app_info
+          PY
+          test -f "$app/PanelShim.js"
+          test -f "$app/www/index.html"
+          test -f "$app/www/main.js"
+          package="$(mktemp -d)"
+          mkdir -p "$package/Payload" "$GITHUB_WORKSPACE/dist"
+          ditto "$app" "$package/Payload/PhoneBox.app"
+          (cd "$package" && zip -qry "$GITHUB_WORKSPACE/dist/PhoneBox.ipa" Payload)
+          unzip -tq "$GITHUB_WORKSPACE/dist/PhoneBox.ipa"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phonebox-ipad
+          path: dist/PhoneBox.ipa
+          if-no-files-found: error
+          retention-days: 1
