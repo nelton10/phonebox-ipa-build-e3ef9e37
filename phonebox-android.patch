@@ -1,0 +1,536 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 08ba59f..2c77393 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -14,11 +14,11 @@ android {
+     compileSdk = 35
+ 
+     defaultConfig {
+-        applicationId = "net.oxog.phonebox.deskpanel"
++        applicationId = "net.oxog.phonebox.deskpanel.tela"
+         minSdk = 21 // Android 5.0; see CONTRIBUTING.md before changing it
+         targetSdk = 35
+-        versionCode = 67
+-        versionName = "0.10.13"
++        versionCode = 68
++        versionName = "0.2.1"
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+     }
+ 
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 2a0f09b..dc26fb3 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -7,6 +7,7 @@
+     <!-- Phone bridge (clipboard sharing with the paired computer): a foreground service holds the connection, with a
+          visible notification (POST_NOTIFICATIONS is asked when the switch is turned on); the receiver restarts it after a reboot. -->
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <!-- one lookup of the number of a call that rings, to show the contact's name on the Mac (asked only when notifications are on) -->
+@@ -41,7 +42,7 @@
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:icon="@mipmap/ic_launcher"
+         android:roundIcon="@mipmap/ic_launcher"
+-        android:label="PhoneBox"
++        android:label="PhoneBox Tela"
+         android:networkSecurityConfig="@xml/network_security_config"
+         android:supportsRtl="true"
+         android:localeConfig="@xml/locales_config"
+@@ -52,7 +53,7 @@
+              be granted to an installed app, so no other app on the phone can read it. -->
+         <provider
+             android:name=".UsbKeyProvider"
+-            android:authorities="net.oxog.phonebox.deskpanel.usb"
++            android:authorities="${applicationId}.usb"
+             android:exported="true"
+             android:readPermission="android.permission.DUMP"
+             android:writePermission="android.permission.DUMP" />
+@@ -97,6 +98,9 @@
+             </intent-filter>
+         </activity-alias>
+ 
++        <activity android:name=".ScreenActivity" android:exported="false" />
++        <service android:name=".ScreenMirrorService" android:exported="false" android:foregroundServiceType="mediaProjection" />
++
+         <!-- Phone bridge screen: the switches and status. Opened by the panel and the service's notification. -->
+         <activity
+             android:name=".BridgeActivity"
+diff --git a/android/app/src/main/assets/www/i18n.js b/android/app/src/main/assets/www/i18n.js
+index 6af0bb8..5453bba 100644
+--- a/android/app/src/main/assets/www/i18n.js
++++ b/android/app/src/main/assets/www/i18n.js
+@@ -16583,6 +16583,8 @@
+   } catch (_) {}
+ 
+   function resolveLang(p) {
++    const nativeOverride = typeof window.__phoneboxLanguageOverride === 'string' && BY_CODE_LOWER.get(window.__phoneboxLanguageOverride.toLowerCase());
++    if (nativeOverride) return nativeOverride;
+     const explicit = typeof p === 'string' && BY_CODE_LOWER.get(p.toLowerCase());
+     if (explicit) return explicit;
+     const navs = Array.isArray(navigator.languages) && navigator.languages.length
+diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt
+index c706d4c..6760991 100644
+--- a/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt
++++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt
+@@ -399,6 +399,17 @@ class AgentLink(private val context: Context) {
+         return wireless ?: Reply(503, "application/json", ByteArrayInputStream(ByteArray(0)))
+     }
+ 
++    internal fun requestScreen(target: NotificationTarget, code: String, frame: ByteArray? = null): Reply {
++        val method = if (frame == null) "GET" else "POST"
++        val path = if (frame == null) "/api/bridge/screen/frame" else "/api/bridge/screen/android"
++        val contentType = frame?.let { "image/jpeg" }
++        val headers = mapOf("X-PhoneBox-Platform" to "android", "X-PhoneBox-Screen-Code" to code)
++        val wired = target.usbPin?.let { usb(method, path, 3000, frame, contentType, headers, it) }
++        if (wired != null) return wired
++        return target.paired?.let { wifi(method, path, 3000, frame, contentType, it, headers) }
++            ?: Reply(503, null, ByteArrayInputStream(ByteArray(0)))
++    }
++
+     fun request(method: String, pathAndQuery: String, body: ByteArray?, contentType: String?,
+                 readTimeoutMs: Int = REQUEST_READ_TIMEOUT): Reply {
+         if (method == "POST" && pathAndQuery == "/api/bridge/clipboard")
+@@ -621,7 +632,7 @@ class AgentLink(private val context: Context) {
+         if (webViewInfo.isNotEmpty()) c.setRequestProperty("X-PhoneBox-WebView", webViewInfo)
+         if (webViewEngine.isNotEmpty()) c.setRequestProperty("X-PhoneBox-WebView-Engine", webViewEngine)
+         // A workflow or service restart can take longer than a state poll.
+-        c.readTimeout = if (controlPost) 30000 else readTimeout
++        c.readTimeout = if (controlPost && c.url.path != "/api/bridge/screen/android") 30000 else readTimeout
+         c.useCaches = false
+         if (method == "POST") {
+             c.doOutput = true
+diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
+index c54aab5..6726b9c 100644
+--- a/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
++++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
+@@ -38,6 +38,8 @@ import android.view.WindowInsets
+ import android.view.WindowInsetsController
+ import android.view.WindowManager
+ import android.widget.TextView
++import android.widget.Button
++import android.widget.LinearLayout
+ import android.widget.Toast
+ import android.webkit.JavascriptInterface
+ import android.webkit.ConsoleMessage
+@@ -66,6 +68,12 @@ import java.util.Locale
+  */
+ class MainActivity : Activity(), SensorEventListener {
+ 
++    override fun attachBaseContext(newBase: Context) {
++        super.attachBaseContext(newBase.createConfigurationContext(Configuration(newBase.resources.configuration).apply {
++            setLocale(Locale.forLanguageTag("pt-BR"))
++        }))
++    }
++
+     private lateinit var web: WebView
+     /** False when Android could not start its WebView (#385): the activity then only shows why. */
+     private val hasWeb get() = ::web.isInitialized
+@@ -476,22 +484,32 @@ class MainActivity : Activity(), SensorEventListener {
+             runOnUiThread { if (!destroyed) web.evaluateJavascript(js, null) }
+         }
+ 
++        val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        val screen = Button(this).apply {
++            text = "Tela"
++            isAllCaps = false
++            setOnClickListener { startActivity(Intent(this@MainActivity, ScreenActivity::class.java)) }
++        }
++        shell.addView(screen, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
++            gravity = Gravity.END
++        })
++        setContentView(shell)
+         web = try { WebView(this) } catch (e: Exception) {
+             // Some Android 5.1 vendor systems cannot start any WebView update ("Invalid reflection", #385): say so
+             // instead of crashing at every launch.
+             Log.e("PhoneBox", "WebView failed to start", e)
+-            setContentView(TextView(this).apply {
++            shell.addView(TextView(this).apply {
+                 text = getString(R.string.webview_failed)
+                 setTextColor(0xFFFFFFFF.toInt())
+                 setBackgroundColor(0xFF000000.toInt())
+                 textSize = 20f
+                 gravity = Gravity.CENTER
+                 setPadding(48, 48, 48, 48)
+-            })
++            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+             return
+         }
+         web.setBackgroundColor(0xFF000000.toInt())
+-        setContentView(web)
++        shell.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+ 
+         with(web.settings) {
+             javaScriptEnabled = true
+@@ -988,7 +1006,7 @@ class MainActivity : Activity(), SensorEventListener {
+         }
+         // only the panel itself, never a frame: a widget's frame keeps the panel's origin with allow-same-origin if its
+         // page navigates to the panel's own address, and the origin rule alone would give that frame the key too
+-        return "if(window.top===window){window.__phoneboxKey='$bridgeKey';window.__phoneboxLanguages=$languages;}"
++        return "if(window.top===window){window.__phoneboxKey='$bridgeKey';window.__phoneboxLanguages=$languages;window.__phoneboxLanguageOverride='pt-BR';}"
+     }
+ 
+     private fun loadPanel() = web.loadUrl("$PANEL_ORIGIN/assets/www/index.html")
+diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt
+new file mode 100644
+index 0000000..32b3210
+--- /dev/null
++++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt
+@@ -0,0 +1,186 @@
++package net.oxog.phonebox.deskpanel
++
++import android.app.Activity
++import android.content.Context
++import android.content.Intent
++import android.graphics.BitmapFactory
++import android.graphics.Color
++import android.media.projection.MediaProjectionManager
++import android.os.Build
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.text.InputFilter
++import android.text.InputType
++import android.view.View
++import android.view.WindowManager
++import android.view.inputmethod.InputMethodManager
++import android.widget.Button
++import android.widget.EditText
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.TextView
++import java.util.Locale
++import java.util.concurrent.Executors
++
++class ScreenActivity : Activity() {
++    private val executor = Executors.newSingleThreadExecutor()
++    private val ui = Handler(Looper.getMainLooper())
++    private lateinit var link: AgentLink
++    private lateinit var note: TextView
++    private lateinit var status: TextView
++    private lateinit var codeField: EditText
++    private lateinit var image: ImageView
++    private lateinit var start: Button
++    private var mirror = false
++    private var generation = 0
++    private var pendingCode: String? = null
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++        link = AgentLink(this)
++        pendingCode = savedInstanceState?.getString("pendingCode")
++        val pad = (16 * resources.displayMetrics.density).toInt()
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(pad, pad, pad, pad)
++        }
++        root.addView(TextView(this).apply { text = "Tela"; textSize = 24f })
++        root.addView(LinearLayout(this).apply {
++            addView(button("Ver janela do PC") { selectMode(false) }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++            addView(button("Espelhar Android") { selectMode(true) }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++            addView(button("Voltar") { finish() })
++        })
++        note = TextView(this).apply { textSize = 15f }
++        root.addView(note)
++        codeField = EditText(this).apply {
++            hint = "Código de 12 caracteres"
++            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
++            filters = arrayOf(InputFilter.LengthFilter(12))
++            isSingleLine = true
++        }
++        root.addView(codeField)
++        root.addView(LinearLayout(this).apply {
++            start = button("Conectar") { connect() }
++            addView(start)
++            addView(button("Parar") {
++                stopViewing()
++                stopService(Intent(this@ScreenActivity, ScreenMirrorService::class.java))
++                status.text = "Compartilhamento encerrado."
++            })
++        })
++        status = TextView(this)
++        root.addView(status)
++        image = ImageView(this).apply {
++            setBackgroundColor(Color.BLACK)
++            scaleType = ImageView.ScaleType.FIT_CENTER
++            contentDescription = "Janela compartilhada do PC"
++        }
++        root.addView(image, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
++        setContentView(root)
++        selectMode(savedInstanceState?.getBoolean("mirror") ?: false)
++    }
++
++    private fun button(label: String, action: () -> Unit) = Button(this).apply {
++        text = label
++        isAllCaps = false
++        setOnClickListener { action() }
++    }
++
++    private fun selectMode(send: Boolean) {
++        stopViewing()
++        mirror = send
++        image.visibility = if (send) View.GONE else View.VISIBLE
++        note.text = if (send) "No Windows, escolha Receber tela do Android no menu do PhoneBox. Digite o código e confirme o compartilhamento na tela do Android."
++            else "No Windows, escolha Compartilhar janela com iPad ou Android no menu do PhoneBox. Selecione a janela e digite o código mostrado."
++        start.text = if (send) "Compartilhar minha tela" else "Conectar"
++        status.text = ""
++    }
++
++    @Suppress("DEPRECATION")
++    private fun connect() {
++        val code = codeField.text.toString().trim().uppercase(Locale.ROOT)
++        if (!code.matches(Regex("[0-9A-F]{12}"))) {
++            status.text = "Digite os 12 caracteres mostrados no PC."
++            return
++        }
++        val target = link.notificationTarget()
++        if (target.identity == null) { status.text = "Pareie este Android com o PhoneBox do PC pelo Wi-Fi primeiro."; return }
++        if (mirror) {
++            pendingCode = code
++            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
++            startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE_REQUEST)
++        } else {
++            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(codeField.windowToken, 0)
++            val active = ++generation
++            status.text = "Conectando…"
++            note.visibility = View.GONE
++            codeField.visibility = View.GONE
++            start.visibility = View.GONE
++            viewNext(active, target, code)
++        }
++    }
++
++    private fun viewNext(active: Int, target: AgentLink.NotificationTarget, code: String) {
++        if (generation != active || isFinishing) return
++        executor.execute {
++            val reply = link.requestScreen(target, code)
++            val frame = reply.body.use { if (reply.code == 200) BitmapFactory.decodeStream(it) else null }
++            ui.post {
++                if (generation != active || isFinishing) { frame?.recycle(); return@post }
++                if (frame != null) { image.setImageBitmap(frame); status.text = "Ao vivo" }
++                else if (reply.code != 429) image.setImageDrawable(null)
++                when (reply.code) {
++                    403 -> stopViewing("Código inválido ou conexão sem autorização.")
++                    404 -> stopViewing("Use o novo agente do PhoneBox Tela no Windows.")
++                    410 -> stopViewing("O compartilhamento terminou. Peça um novo código no PC.")
++                    200, 429 -> ui.postDelayed({ viewNext(active, target, code) }, 250L)
++                    else -> {
++                        status.text = "Janela indisponível. Verifique a conexão ou restaure a janela no Windows."
++                        ui.postDelayed({ viewNext(active, target, code) }, 750L)
++                    }
++                }
++            }
++        }
++    }
++
++    @Deprecated("Connects the Android 5+ system media projection consent dialog")
++    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
++        super.onActivityResult(requestCode, resultCode, data)
++        if (requestCode != CAPTURE_REQUEST) return
++        val code = pendingCode
++        pendingCode = null
++        if (resultCode != RESULT_OK || data == null || code == null) { status.text = "Compartilhamento cancelado."; return }
++        val service = Intent(this, ScreenMirrorService::class.java)
++            .putExtra(ScreenMirrorService.CONSENT, data).putExtra(ScreenMirrorService.CODE, code)
++        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
++        status.text = "Abrindo a transmissão. Para parar, use a notificação do PhoneBox."
++    }
++
++    override fun onSaveInstanceState(outState: Bundle) {
++        outState.putString("pendingCode", pendingCode)
++        outState.putBoolean("mirror", mirror)
++        super.onSaveInstanceState(outState)
++    }
++
++    override fun onStop() { stopViewing(); super.onStop() }
++
++    private fun stopViewing(message: String = "") {
++        generation++
++        ui.removeCallbacksAndMessages(null)
++        image.setImageDrawable(null)
++        note.visibility = View.VISIBLE
++        codeField.visibility = View.VISIBLE
++        start.visibility = View.VISIBLE
++        status.text = message
++    }
++
++    override fun onDestroy() {
++        executor.shutdownNow()
++        link.close()
++        super.onDestroy()
++    }
++
++    private companion object { const val CAPTURE_REQUEST = 112 }
++}
+diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenMirrorService.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenMirrorService.kt
+new file mode 100644
+index 0000000..9c91ad1
+--- /dev/null
++++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenMirrorService.kt
+@@ -0,0 +1,164 @@
++package net.oxog.phonebox.deskpanel
++
++import android.app.Activity
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.app.Service
++import android.content.Intent
++import android.content.pm.ServiceInfo
++import android.graphics.Bitmap
++import android.graphics.PixelFormat
++import android.hardware.display.DisplayManager
++import android.hardware.display.VirtualDisplay
++import android.media.ImageReader
++import android.media.projection.MediaProjection
++import android.media.projection.MediaProjectionManager
++import android.os.Build
++import android.os.Handler
++import android.os.HandlerThread
++import android.os.IBinder
++import android.os.Looper
++import android.os.SystemClock
++import android.widget.Toast
++import java.io.ByteArrayOutputStream
++import kotlin.math.roundToInt
++
++class ScreenMirrorService : Service() {
++    private val ui = Handler(Looper.getMainLooper())
++    private val worker = HandlerThread("PhoneBox captura").apply { start() }
++    private val capture = Handler(worker.looper)
++    private lateinit var link: AgentLink
++    private var projection: MediaProjection? = null
++    private var reader: ImageReader? = null
++    private var display: VirtualDisplay? = null
++    private var lastSent = 0L
++    private var lastAnswer = 0L
++    @Volatile private var stopping = false
++
++    override fun onCreate() { super.onCreate(); link = AgentLink(this) }
++
++    override fun onBind(intent: Intent?): IBinder? = null
++
++    @Suppress("DEPRECATION")
++    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        if (intent?.action == STOP) { stopSelf(); return START_NOT_STICKY }
++        if (projection != null) return START_NOT_STICKY
++        val code = intent?.getStringExtra(CODE)
++        val consent = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra(CONSENT, Intent::class.java)
++            else intent?.getParcelableExtra<Intent>(CONSENT)
++        if (code == null || consent == null) { stopSelf(); return START_NOT_STICKY }
++        val target = link.notificationTarget()
++        if (target.identity == null) { stopSelf(); return START_NOT_STICKY }
++
++        try {
++            val notification = notification()
++            if (Build.VERSION.SDK_INT >= 29)
++                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
++            else startForeground(NOTIFICATION_ID, notification)
++            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
++            val session = manager.getMediaProjection(Activity.RESULT_OK, consent) ?: error("MediaProjection ausente")
++            projection = session
++            session.registerCallback(object : MediaProjection.Callback() {
++                override fun onStop() { stopSelf() }
++            }, ui)
++
++            val metrics = resources.displayMetrics
++            val width: Int
++            val height: Int
++            if (Build.VERSION.SDK_INT >= 30) {
++                val bounds = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
++                width = bounds.width(); height = bounds.height()
++            } else {
++                val real = android.util.DisplayMetrics()
++                (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(real)
++                width = real.widthPixels; height = real.heightPixels
++            }
++            val scale = minOf(1.0, 960.0 / maxOf(width, height))
++            val captureWidth = (width * scale).roundToInt().coerceAtLeast(1)
++            val captureHeight = (height * scale).roundToInt().coerceAtLeast(1)
++            val source = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2)
++            reader = source
++            lastAnswer = SystemClock.elapsedRealtime()
++            source.setOnImageAvailableListener({ onImage(it, target, code) }, capture)
++            display = session.createVirtualDisplay("PhoneBox Tela", captureWidth, captureHeight, metrics.densityDpi,
++                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, source.surface, null, capture)
++            if (display == null) error("Monitor de captura indisponível")
++        } catch (_: RuntimeException) {
++            endWithMessage("O Android não iniciou a captura de tela.")
++        }
++        return START_NOT_STICKY
++    }
++
++    private fun onImage(source: ImageReader, target: AgentLink.NotificationTarget, code: String) {
++        if (stopping) return
++        val now = SystemClock.elapsedRealtime()
++        val image = source.acquireLatestImage() ?: return
++        val jpeg = image.use {
++            if (now - lastSent < 250L) return
++            val plane = image.planes[0]
++            val paddedWidth = plane.rowStride / plane.pixelStride
++            val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
++            try {
++                padded.copyPixelsFromBuffer(plane.buffer)
++                val bitmap = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
++                try { ByteArrayOutputStream().use { stream -> bitmap.compress(Bitmap.CompressFormat.JPEG, 70, stream); stream.toByteArray() } }
++                finally { if (bitmap !== padded) bitmap.recycle() }
++            } finally { padded.recycle() }
++        }
++        if (stopping) return
++        lastSent = now
++        val reply = link.requestScreen(target, code, jpeg)
++        reply.body.close()
++        if (reply.code == 204) lastAnswer = now
++        when {
++            reply.code == 403 -> endWithMessage("O código para transmitir a tela não é válido.")
++            reply.code == 404 -> endWithMessage("Atualize o agente do PhoneBox Tela no Windows.")
++            reply.code == 410 -> endWithMessage("O PC encerrou o compartilhamento de tela.")
++            now - lastAnswer > 15_000L -> endWithMessage("Não foi possível manter a transmissão com o PC.")
++        }
++    }
++
++    private fun endWithMessage(message: String) {
++        stopping = true
++        ui.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); stopSelf() }
++    }
++
++    @Suppress("DEPRECATION")
++    private fun notification(): Notification {
++        val builder = if (Build.VERSION.SDK_INT >= 26) {
++            val manager = getSystemService(NotificationManager::class.java)
++            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Compartilhamento de tela", NotificationManager.IMPORTANCE_LOW))
++            Notification.Builder(this, CHANNEL)
++        } else Notification.Builder(this)
++        val stop = PendingIntent.getService(this, 0, Intent(this, ScreenMirrorService::class.java).setAction(STOP),
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++        return builder.setSmallIcon(R.drawable.ic_tile)
++            .setContentTitle("PhoneBox compartilha sua tela")
++            .setContentText("Toque em Parar para encerrar o compartilhamento com o PC.")
++            .setOngoing(true)
++            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Parar", stop)
++            .build()
++    }
++
++    override fun onDestroy() {
++        stopping = true
++        projection?.stop()
++        capture.post {
++            display?.release()
++            reader?.close()
++            link.close()
++            worker.quitSafely()
++        }
++        super.onDestroy()
++    }
++
++    companion object {
++        const val CODE = "screenCode"
++        const val CONSENT = "screenConsent"
++        private const val STOP = "net.oxog.phonebox.deskpanel.tela.STOP_SCREEN"
++        private const val CHANNEL = "screen-sharing"
++        private const val NOTIFICATION_ID = 43
++    }
++}

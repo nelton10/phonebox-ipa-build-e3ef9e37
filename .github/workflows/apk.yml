@@ -1,0 +1,45 @@
+name: Build PhoneBox Tela for Android
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/apk.yml, phonebox-android.patch]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: build-input
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ersinkoc/phonebox
+          ref: 982a32fcfd5caa733b1b741ffad9dde1c12ef061
+          path: phonebox
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Apply Android screen sharing and Portuguese localization
+        working-directory: phonebox
+        run: git apply --check ../build-input/phonebox-android.patch && git apply ../build-input/phonebox-android.patch
+      - name: Build the Android release package and run unit tests
+        working-directory: phonebox/android
+        run: ./gradlew assembleRelease testReleaseUnitTest --no-daemon --console=plain
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phonebox-tela-apk
+          path: phonebox/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 1
+      - name: Check supported Android APIs
+        working-directory: phonebox/android
+        run: ./gradlew lintRelease --no-daemon --console=plain
