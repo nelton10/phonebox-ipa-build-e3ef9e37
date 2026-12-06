@@ -1,5 +1,5 @@
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 08ba59f..816c9fa 100644
+index 08ba59f..cac162a 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -14,11 +14,11 @@ android {
@@ -12,8 +12,8 @@ index 08ba59f..816c9fa 100644
          targetSdk = 35
 -        versionCode = 67
 -        versionName = "0.10.13"
-+        versionCode = 69
-+        versionName = "0.2.2"
++        versionCode = 70
++        versionName = "0.2.3"
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
      }
  
@@ -71,11 +71,71 @@ index 6af0bb8..5453bba 100644
      const explicit = typeof p === 'string' && BY_CODE_LOWER.get(p.toLowerCase());
      if (explicit) return explicit;
      const navs = Array.isArray(navigator.languages) && navigator.languages.length
+diff --git a/android/app/src/main/assets/www/main.js b/android/app/src/main/assets/www/main.js
+index 3de467f..713e195 100644
+--- a/android/app/src/main/assets/www/main.js
++++ b/android/app/src/main/assets/www/main.js
+@@ -78,7 +78,7 @@ export const $ = (id) => document.getElementById(id);
+ // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
+ const BRIDGE = ['battery', 'buzz', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setBrightness', 'setHomeScreen', 'setOrientation',
+   'setPinned', 'setVolumeKeys', 'setStandby', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'trackpad', 'canWake', 'wakePc', 'openBridge', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'nextAlarm', 'openAlarms', 'setTorch',
+-  'phoneApps', 'launchApp', 'updateApp'];
++  'phoneApps', 'launchApp', 'updateApp', 'openFavoriteWindow'];
+ export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
+   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
+ // Live preview inside the agent's layout editor: the layout comes from the editor (unsaved), not from the agent.
+diff --git a/android/app/src/main/assets/www/widgets/pc.js b/android/app/src/main/assets/www/widgets/pc.js
+index 5c09577..b74ea50 100644
+--- a/android/app/src/main/assets/www/widgets/pc.js
++++ b/android/app/src/main/assets/www/widgets/pc.js
+@@ -2,6 +2,42 @@ import { $, API, D, curPage, pages, PANEL_HEADERS, PREVIEW, LOCALE, Q_STYLE, age
+ import { W } from '../registry.js';
+ import { canKillAnywhere, dialEl, every } from './helpers.js';
+ 
++W['window-favorite'] = {
++  needs: ['tick'],
++  create(box) {
++    const title = h('div', 'w-title', 'Janela favorita');
++    const state = h('div', 'w-sub', PREVIEW ? 'Salve a janela no menu do PhoneBox do Windows.' : 'Consultando o PC…');
++    const open = h('button', 'btn primary sm', 'Abrir favorita');
++    open.type = 'button';
++    open.disabled = true;
++    box.append(title, state, open);
++    const launch = bridge?.openFavoriteWindow || window.__phoneboxOpenFavoriteWindow;
++    if (PREVIEW || typeof launch !== 'function') {
++      if (!PREVIEW) state.textContent = 'Abra no app PhoneBox Tela para usar.';
++      return { update() {} };
++    }
++    let destroyed = false;
++    const update = every(5000, async () => {
++      try {
++        const favorite = await api('/bridge/screen/favorite');
++        if (destroyed) return;
++        state.textContent = !favorite.name ? 'Salve uma janela favorita no Windows.' : favorite.available ? favorite.name : 'Janela indisponível';
++        state.title = favorite.name || '';
++        open.disabled = !favorite.available;
++      } catch (_) {
++        if (!destroyed) { state.textContent = 'Janela indisponível'; open.disabled = true; }
++        return false;
++      }
++    }, 3000);
++    open.addEventListener('click', () => {
++      try { if (launch()) return; } catch (_) {}
++      toast('Não foi possível abrir a janela favorita.', 'err');
++    });
++    update();
++    return { update, destroy() { destroyed = true; } };
++  },
++};
++
+ // ---------------------------------------------------------------- phone & PC
+ // Your own HTML / CSS / JavaScript in a sandboxed iframe (no access to the panel, the agent or the phone). It gets
+ // the panel's data through window.phonebox: phonebox.on('state' | 'push' | 'weather' | 'work' | 'quotas', fn),
 diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt
-index c706d4c..8f7c57a 100644
+index c706d4c..b84f0b2 100644
 --- a/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt
 +++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/AgentLink.kt
-@@ -399,6 +399,32 @@ class AgentLink(private val context: Context) {
+@@ -399,6 +399,36 @@ class AgentLink(private val context: Context) {
          return wireless ?: Reply(503, "application/json", ByteArrayInputStream(ByteArray(0)))
      }
  
@@ -86,8 +146,12 @@ index c706d4c..8f7c57a 100644
 +        return screenRequest(target, code, method, path, frame, contentType)
 +    }
 +
-+    internal fun requestScreenSession(target: NotificationTarget, token: String, mirror: Boolean): Reply =
-+        screenRequest(target, token, "GET", if (mirror) "/api/bridge/screen/android/session" else "/api/bridge/screen/session")
++    internal fun requestScreenSession(target: NotificationTarget, token: String, mirror: Boolean, favorite: Boolean = false): Reply =
++        screenRequest(target, token, "GET", when {
++            mirror -> "/api/bridge/screen/android/session"
++            favorite -> "/api/bridge/screen/session?favorite=1"
++            else -> "/api/bridge/screen/session"
++        })
 +
 +    internal fun endScreenSession(target: NotificationTarget, token: String, mirror: Boolean) {
 +        screenRequest(target, token, "POST", if (mirror) "/api/bridge/screen/android/end" else "/api/bridge/screen/end").body.close()
@@ -108,7 +172,7 @@ index c706d4c..8f7c57a 100644
      fun request(method: String, pathAndQuery: String, body: ByteArray?, contentType: String?,
                  readTimeoutMs: Int = REQUEST_READ_TIMEOUT): Reply {
          if (method == "POST" && pathAndQuery == "/api/bridge/clipboard")
-@@ -621,7 +647,7 @@ class AgentLink(private val context: Context) {
+@@ -621,7 +651,7 @@ class AgentLink(private val context: Context) {
          if (webViewInfo.isNotEmpty()) c.setRequestProperty("X-PhoneBox-WebView", webViewInfo)
          if (webViewEngine.isNotEmpty()) c.setRequestProperty("X-PhoneBox-WebView-Engine", webViewEngine)
          // A workflow or service restart can take longer than a state poll.
@@ -117,7 +181,7 @@ index c706d4c..8f7c57a 100644
          c.useCaches = false
          if (method == "POST") {
              c.doOutput = true
-@@ -641,7 +667,7 @@ class AgentLink(private val context: Context) {
+@@ -641,7 +671,7 @@ class AgentLink(private val context: Context) {
              return Reply(502, "application/json", ByteArrayInputStream("""{"error":"unexpected response"}""".toByteArray()))
          }
          val body = (if (code >= 400) c.errorStream else c.inputStream) ?: ByteArrayInputStream(ByteArray(0))
@@ -127,7 +191,7 @@ index c706d4c..8f7c57a 100644
          return Reply(code, c.contentType, body, headers)
      }
 diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
-index c54aab5..c3c5084 100644
+index c54aab5..937b72f 100644
 --- a/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
 +++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/MainActivity.kt
 @@ -38,6 +38,8 @@ import android.view.WindowInsets
@@ -152,7 +216,7 @@ index c54aab5..c3c5084 100644
      private lateinit var web: WebView
      /** False when Android could not start its WebView (#385): the activity then only shows why. */
      private val hasWeb get() = ::web.isInitialized
-@@ -476,22 +484,38 @@ class MainActivity : Activity(), SensorEventListener {
+@@ -476,22 +484,43 @@ class MainActivity : Activity(), SensorEventListener {
              runOnUiThread { if (!destroyed) web.evaluateJavascript(js, null) }
          }
  
@@ -167,7 +231,12 @@ index c54aab5..c3c5084 100644
 +            isAllCaps = false
 +            setOnClickListener { showPairingLinkInput() }
 +        }
-+        val nativeBar = LinearLayout(this).apply { addView(pair); addView(screen) }
++        val favorite = Button(this).apply {
++            text = "Favorita"
++            isAllCaps = false
++            setOnClickListener { showFavoriteWindow() }
++        }
++        val nativeBar = LinearLayout(this).apply { addView(pair); addView(favorite); addView(screen) }
 +        shell.addView(nativeBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
 +            gravity = Gravity.END
 +        })
@@ -194,7 +263,17 @@ index c54aab5..c3c5084 100644
  
          with(web.settings) {
              javaScriptEnabled = true
-@@ -564,6 +588,29 @@ class MainActivity : Activity(), SensorEventListener {
+@@ -560,10 +589,39 @@ class MainActivity : Activity(), SensorEventListener {
+         handlePairingLink(intent)
+     }
+ 
++    private fun showFavoriteWindow() {
++        if (!destroyed && !isFinishing) {
++            startActivity(Intent(this, ScreenActivity::class.java).putExtra(ScreenActivity.AUTO_FAVORITE, true))
++        }
++    }
++
+     /** A pairing link from the computer's QR code (Settings › Wi-Fi › Pair a phone over Wi-Fi): ask, then pair. */
      private fun handlePairingLink(intent: Intent?) {
          val pairing = AgentLink.PairLink.parse(intent?.data) ?: return
          intent?.data = null // not again after a configuration change
@@ -224,7 +303,7 @@ index c54aab5..c3c5084 100644
          val context = pairingContext()
          AlertDialog.Builder(this)
              .setTitle(context.getString(R.string.pair_title))
-@@ -988,7 +1035,7 @@ class MainActivity : Activity(), SensorEventListener {
+@@ -988,7 +1046,7 @@ class MainActivity : Activity(), SensorEventListener {
          }
          // only the panel itself, never a frame: a widget's frame keeps the panel's origin with allow-same-origin if its
          // page navigates to the panel's own address, and the origin rule alone would give that frame the key too
@@ -233,12 +312,26 @@ index c54aab5..c3c5084 100644
      }
  
      private fun loadPanel() = web.loadUrl("$PANEL_ORIGIN/assets/www/index.html")
+@@ -1057,6 +1115,13 @@ class MainActivity : Activity(), SensorEventListener {
+     } catch (_: Exception) { false } // CanceledException, or another app's intent refused (screen pinning…)
+ 
+     inner class Bridge {
++        @JavascriptInterface
++        fun openFavoriteWindow(key: String): Boolean {
++            if (!ok(key) || destroyed) return false
++            runOnUiThread { showFavoriteWindow() }
++            return true
++        }
++
+         private fun ok(key: String) = key == bridgeKey
+ 
+         /** The phone's-music calls do nothing while its switch is off, keyed or not. */
 diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt
 new file mode 100644
-index 0000000..928a072
+index 0000000..3fc0a4b
 --- /dev/null
 +++ b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenActivity.kt
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,288 @@
 +package net.oxog.phonebox.deskpanel
 +
 +import android.app.Activity
@@ -264,7 +357,7 @@ index 0000000..928a072
 +import java.util.concurrent.Executors
 +
 +class ScreenActivity : Activity() {
-+    private class Session(val target: AgentLink.NotificationTarget, val token: String, val mirror: Boolean) {
++    private class Session(val target: AgentLink.NotificationTarget, val token: String, val mirror: Boolean, val favorite: Boolean = false) {
 +        var approved = false
 +        var control = false
 +    }
@@ -285,6 +378,7 @@ index 0000000..928a072
 +    private var frameSize: String? = null
 +    private var inputBusy = false
 +    private var lastInputError = ""
++    private var favoriteMode = false
 +
 +    override fun onCreate(savedInstanceState: Bundle?) {
 +        super.onCreate(savedInstanceState)
@@ -329,6 +423,11 @@ index 0000000..928a072
 +        root.addView(canvas, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 +        setContentView(root)
 +        selectMode(savedInstanceState?.getBoolean("mirror") ?: false)
++        favoriteMode = intent.getBooleanExtra(AUTO_FAVORITE, false) && !mirror
++        if (favoriteMode) {
++            connect.text = "Abrir favorita"
++            if (savedInstanceState == null) connect()
++        }
 +    }
 +
 +    private fun button(label: String, action: () -> Unit) = Button(this).apply {
@@ -338,6 +437,7 @@ index 0000000..928a072
 +    }
 +
 +    private fun selectMode(send: Boolean) {
++        favoriteMode = false
 +        mirror = send
 +        stopViewing()
 +        canvas.visibility = if (send) View.GONE else View.VISIBLE
@@ -350,7 +450,7 @@ index 0000000..928a072
 +        val target = link.notificationTarget()
 +        if (target.identity == null) { status.text = "Pareie com o PhoneBox do PC pelo Wi-Fi primeiro."; return }
 +        val token = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.ROOT)
-+        val active = Session(target, token, mirror)
++        val active = Session(target, token, mirror, favoriteMode)
 +        session = active
 +        status.text = "Conectando…"
 +        note.visibility = View.GONE
@@ -363,7 +463,7 @@ index 0000000..928a072
 +        val fetchImage = active.approved && !active.mirror
 +        frames.execute {
 +            val reply = if (fetchImage) link.requestScreen(active.target, active.token)
-+                else link.requestScreenSession(active.target, active.token, active.mirror)
++                else link.requestScreenSession(active.target, active.token, active.mirror, active.favorite)
 +            var bitmap: Bitmap? = null
 +            var control = false
 +            try {
@@ -398,6 +498,8 @@ index 0000000..928a072
 +                    404 -> { stopViewing("Abra o agente atualizado do PhoneBox Tela no Windows."); return@post }
 +                    409 -> status.text = "Outra solicitação está aguardando no Windows."
 +                    410 -> { stopViewing("O compartilhamento foi encerrado no PC."); return@post }
++                    412 -> { stopViewing("No Windows, selecione uma janela e clique em Favoritar janela."); return@post }
++                    424 -> { stopViewing("Janela indisponível. Abra ou restaure a favorita no PC."); return@post }
 +                    429 -> Unit
 +                    else -> {
 +                        canvas.setImageDrawable(null)
@@ -513,7 +615,10 @@ index 0000000..928a072
 +        super.onDestroy()
 +    }
 +
-+    private companion object { const val CAPTURE_REQUEST = 112 }
++    companion object {
++        const val AUTO_FAVORITE = "autoFavoriteWindow"
++        private const val CAPTURE_REQUEST = 112
++    }
 +}
 diff --git a/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenCanvas.kt b/android/app/src/main/java/net/oxog/phonebox/deskpanel/ScreenCanvas.kt
 new file mode 100644

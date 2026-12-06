@@ -11,6 +11,66 @@ index 6af0bb8..5453bba 100644
      const explicit = typeof p === 'string' && BY_CODE_LOWER.get(p.toLowerCase());
      if (explicit) return explicit;
      const navs = Array.isArray(navigator.languages) && navigator.languages.length
+diff --git a/android/app/src/main/assets/www/main.js b/android/app/src/main/assets/www/main.js
+index 3de467f..713e195 100644
+--- a/android/app/src/main/assets/www/main.js
++++ b/android/app/src/main/assets/www/main.js
+@@ -78,7 +78,7 @@ export const $ = (id) => document.getElementById(id);
+ // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
+ const BRIDGE = ['battery', 'buzz', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setBrightness', 'setHomeScreen', 'setOrientation',
+   'setPinned', 'setVolumeKeys', 'setStandby', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'trackpad', 'canWake', 'wakePc', 'openBridge', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'nextAlarm', 'openAlarms', 'setTorch',
+-  'phoneApps', 'launchApp', 'updateApp'];
++  'phoneApps', 'launchApp', 'updateApp', 'openFavoriteWindow'];
+ export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
+   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
+ // Live preview inside the agent's layout editor: the layout comes from the editor (unsaved), not from the agent.
+diff --git a/android/app/src/main/assets/www/widgets/pc.js b/android/app/src/main/assets/www/widgets/pc.js
+index 5c09577..b74ea50 100644
+--- a/android/app/src/main/assets/www/widgets/pc.js
++++ b/android/app/src/main/assets/www/widgets/pc.js
+@@ -2,6 +2,42 @@ import { $, API, D, curPage, pages, PANEL_HEADERS, PREVIEW, LOCALE, Q_STYLE, age
+ import { W } from '../registry.js';
+ import { canKillAnywhere, dialEl, every } from './helpers.js';
+ 
++W['window-favorite'] = {
++  needs: ['tick'],
++  create(box) {
++    const title = h('div', 'w-title', 'Janela favorita');
++    const state = h('div', 'w-sub', PREVIEW ? 'Salve a janela no menu do PhoneBox do Windows.' : 'Consultando o PC…');
++    const open = h('button', 'btn primary sm', 'Abrir favorita');
++    open.type = 'button';
++    open.disabled = true;
++    box.append(title, state, open);
++    const launch = bridge?.openFavoriteWindow || window.__phoneboxOpenFavoriteWindow;
++    if (PREVIEW || typeof launch !== 'function') {
++      if (!PREVIEW) state.textContent = 'Abra no app PhoneBox Tela para usar.';
++      return { update() {} };
++    }
++    let destroyed = false;
++    const update = every(5000, async () => {
++      try {
++        const favorite = await api('/bridge/screen/favorite');
++        if (destroyed) return;
++        state.textContent = !favorite.name ? 'Salve uma janela favorita no Windows.' : favorite.available ? favorite.name : 'Janela indisponível';
++        state.title = favorite.name || '';
++        open.disabled = !favorite.available;
++      } catch (_) {
++        if (!destroyed) { state.textContent = 'Janela indisponível'; open.disabled = true; }
++        return false;
++      }
++    }, 3000);
++    open.addEventListener('click', () => {
++      try { if (launch()) return; } catch (_) {}
++      toast('Não foi possível abrir a janela favorita.', 'err');
++    });
++    update();
++    return { update, destroy() { destroyed = true; } };
++  },
++};
++
+ // ---------------------------------------------------------------- phone & PC
+ // Your own HTML / CSS / JavaScript in a sandboxed iframe (no access to the panel, the agent or the phone). It gets
+ // the panel's data through window.phonebox: phonebox.on('state' | 'push' | 'weather' | 'work' | 'quotas', fn),
 diff --git a/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift b/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift
 index b9e2823..8e1c518 100644
 --- a/ios/PhoneBox/PhoneBox/Networking/AgentClient.swift
@@ -184,11 +244,77 @@ index af8f96a..26cec8a 100644
              return
          }
  
+diff --git a/ios/PhoneBox/PhoneBox/Panel/PanelProxyHandler.swift b/ios/PhoneBox/PhoneBox/Panel/PanelProxyHandler.swift
+index 31ccc4c..e1ac24e 100644
+--- a/ios/PhoneBox/PhoneBox/Panel/PanelProxyHandler.swift
++++ b/ios/PhoneBox/PhoneBox/Panel/PanelProxyHandler.swift
+@@ -12,10 +12,12 @@ final class PanelProxyHandler: NSObject, WKScriptMessageHandlerWithReply {
+ 
+     private let client: AgentClient
+     private let bridgeKey: String
++    private let onFavorite: @MainActor () -> Void
+ 
+-    init(client: AgentClient, bridgeKey: String) {
++    init(client: AgentClient, bridgeKey: String, onFavorite: @escaping @MainActor () -> Void) {
+         self.client = client
+         self.bridgeKey = bridgeKey
++        self.onFavorite = onFavorite
+         super.init()
+     }
+ 
+@@ -26,8 +28,15 @@ final class PanelProxyHandler: NSObject, WKScriptMessageHandlerWithReply {
+     ) {
+         guard message.frameInfo.isMainFrame,
+               let body = message.body as? [String: Any],
+-              body["key"] as? String == bridgeKey,
+-              let method = body["method"] as? String,
++              body["key"] as? String == bridgeKey else {
++            replyHandler(Self.refusal("forbidden"), nil)
++            return
++        }
++        if body["action"] as? String == "openFavoriteWindow" {
++            Task { @MainActor in onFavorite(); replyHandler(true, nil) }
++            return
++        }
++        guard let method = body["method"] as? String,
+               let path = body["path"] as? String else {
+             replyHandler(Self.refusal("forbidden"), nil)
+             return
 diff --git a/ios/PhoneBox/PhoneBox/Panel/PanelView.swift b/ios/PhoneBox/PhoneBox/Panel/PanelView.swift
-index 5c215d9..fbdb3b7 100644
+index 5c215d9..d901a8e 100644
 --- a/ios/PhoneBox/PhoneBox/Panel/PanelView.swift
 +++ b/ios/PhoneBox/PhoneBox/Panel/PanelView.swift
-@@ -76,7 +76,7 @@ struct PanelView: UIViewRepresentable {
+@@ -15,9 +15,10 @@ struct PanelView: UIViewRepresentable {
+     let preferred: PairedComputer?
+     let usb: USBLink
+     let onSwitch: @MainActor (_ from: String, _ to: PairedComputer) -> Void
++    let onFavorite: @MainActor () -> Void
+ 
+     func makeCoordinator() -> Coordinator {
+-        Coordinator(computer: computer, others: others, preferred: preferred, usb: usb, onSwitch: onSwitch)
++        Coordinator(computer: computer, others: others, preferred: preferred, usb: usb, onSwitch: onSwitch, onFavorite: onFavorite)
+     }
+ 
+     func makeUIView(context: Context) -> WKWebView {
+@@ -45,14 +46,15 @@ struct PanelView: UIViewRepresentable {
+             others: [PairedComputer],
+             preferred: PairedComputer?,
+             usb: USBLink,
+-            onSwitch: @escaping @MainActor (_ from: String, _ to: PairedComputer) -> Void
++            onSwitch: @escaping @MainActor (_ from: String, _ to: PairedComputer) -> Void,
++            onFavorite: @escaping @MainActor () -> Void
+         ) {
+             let client = AgentClient(computer: computer, others: others, preferred: preferred, onSwitch: onSwitch)
+             let key = UUID().uuidString
+             self.client = client
+             self.usb = usb
+             self.schemeHandler = PanelSchemeHandler(client: client)
+-            self.proxyHandler = PanelProxyHandler(client: client, bridgeKey: key)
++            self.proxyHandler = PanelProxyHandler(client: client, bridgeKey: key, onFavorite: onFavorite)
+             self.bridgeKey = key
+             super.init()
+             // iOS suspends the app in the background: failures before and after that are not one outage
+@@ -76,7 +78,7 @@ struct PanelView: UIViewRepresentable {
              controller.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
              let languages = Self.languagesJSON()
              controller.addUserScript(WKUserScript(
@@ -197,7 +323,7 @@ index 5c215d9..fbdb3b7 100644
                  injectionTime: .atDocumentStart,
                  forMainFrameOnly: true
              ))
-@@ -131,7 +131,7 @@ struct PanelView: UIViewRepresentable {
+@@ -131,7 +133,7 @@ struct PanelView: UIViewRepresentable {
          }
  
          private static func languagesJSON() -> String {
@@ -206,22 +332,47 @@ index 5c215d9..fbdb3b7 100644
              return String(data: data, encoding: .utf8) ?? "[]"
          }
  
+diff --git a/ios/PhoneBox/PhoneBox/Resources/PanelShim.js b/ios/PhoneBox/PhoneBox/Resources/PanelShim.js
+index 508aa83..879d807 100644
+--- a/ios/PhoneBox/PhoneBox/Resources/PanelShim.js
++++ b/ios/PhoneBox/PhoneBox/Resources/PanelShim.js
+@@ -23,6 +23,13 @@
+     return typeof Request !== 'undefined' && value instanceof Request;
+   }
+ 
++  window.__phoneboxOpenFavoriteWindow = function () {
++    var handler = bridge();
++    if (!handler) return false;
++    Promise.resolve(handler.postMessage({ key: window.__phoneboxBridgeKey, action: 'openFavoriteWindow' })).catch(function () {});
++    return true;
++  };
++
+   // The same-origin /agent URL for a fetch input, or null for anything else (external feeds, data: URLs, …).
+   function agentURL(input) {
+     try {
 diff --git a/ios/PhoneBox/PhoneBox/RootView.swift b/ios/PhoneBox/PhoneBox/RootView.swift
-index 39d2334..bd9a417 100644
+index 39d2334..ac5a4d4 100644
 --- a/ios/PhoneBox/PhoneBox/RootView.swift
 +++ b/ios/PhoneBox/PhoneBox/RootView.swift
-@@ -34,12 +34,20 @@ private struct PanelScreen: View {
+@@ -34,12 +34,27 @@ private struct PanelScreen: View {
      let computer: PairedComputer
      @EnvironmentObject private var pairing: PairingStore
      @State private var showingOptions = false
 +    @State private var showingScreen = false
++    @State private var openingFavorite = false
      @StateObject private var usbStatus = USBStatus()
  
      var body: some View {
          VStack(spacing: 0) {
              HStack {
                  Spacer(minLength: 0)
++                Button { openFavorite() } label: {
++                    Label("Favorita", systemImage: "star")
++                        .padding(.horizontal, 8)
++                        .frame(minHeight: 44)
++                }
 +                Button {
++                    openingFavorite = false
 +                    showingScreen = true
 +                } label: {
 +                    Label("Tela", systemImage: "display")
@@ -231,7 +382,7 @@ index 39d2334..bd9a417 100644
                  Button {
                      showingOptions = true
                  } label: {
-@@ -48,7 +56,7 @@ private struct PanelScreen: View {
+@@ -48,7 +63,7 @@ private struct PanelScreen: View {
                          .frame(width: 44, height: 44)
                          .contentShape(Rectangle())
                  }
@@ -240,18 +391,60 @@ index 39d2334..bd9a417 100644
              }
              .padding(.horizontal, 4)
              .background(.bar)
-@@ -64,6 +72,10 @@ private struct PanelScreen: View {
+@@ -56,7 +71,7 @@ private struct PanelScreen: View {
+             // that computer's layout), pairing or forgetting one (the others to ask), pairing the same computer again
+             // (new addresses or token), or a new pick (the computer to go back to, even when the pick is the computer
+             // already on screen). An outstanding probe or pick check of the old client is discarded.
+-            PanelBody(computer: computer, others: pairing.others, preferred: pairing.pickElsewhere, status: usbStatus)
++            PanelBody(computer: computer, others: pairing.others, preferred: pairing.pickElsewhere, status: usbStatus, onFavorite: openFavorite)
+                 .id(PanelIdentity(shown: computer, pick: pairing.preferredID, paired: pairing.computers))
+                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+         }
+@@ -64,6 +79,15 @@ private struct PanelScreen: View {
              ComputerOptionsView(computer: computer, usb: usbStatus)
                  .environmentObject(pairing)
          }
 +        .fullScreenCover(isPresented: $showingScreen) {
-+            ScreenSharingView(computer: computer)
++            ScreenSharingView(computer: computer, autoFavorite: openingFavorite)
 +                .id(computer.id)
 +        }
++    }
++
++    private func openFavorite() {
++        openingFavorite = true
++        showingScreen = true
      }
  }
  
-@@ -121,7 +133,7 @@ private struct ComputerOptionsView: View {
+@@ -73,21 +97,24 @@ private struct PanelBody: View {
+     let others: [PairedComputer]
+     let preferred: PairedComputer?
+     let status: USBStatus
++    let onFavorite: @MainActor () -> Void
+     @EnvironmentObject private var pairing: PairingStore
+     @StateObject private var usb: USBLink
+ 
+-    init(computer: PairedComputer, others: [PairedComputer], preferred: PairedComputer?, status: USBStatus) {
++    init(computer: PairedComputer, others: [PairedComputer], preferred: PairedComputer?, status: USBStatus,
++         onFavorite: @escaping @MainActor () -> Void) {
+         self.computer = computer
+         self.others = others
+         self.preferred = preferred
+         self.status = status
++        self.onFavorite = onFavorite
+         _usb = StateObject(wrappedValue: USBLink(computer: computer))
+     }
+ 
+     var body: some View {
+-        PanelView(computer: computer, others: others, preferred: preferred, usb: usb) { from, found in
++        PanelView(computer: computer, others: others, preferred: preferred, usb: usb, onSwitch: { from, found in
+             pairing.follow(from: from, to: found.id)
+-        }
++        }, onFavorite: onFavorite)
+         .onReceive(usb.$isConnected) { status.isConnected = $0 }
+     }
+ }
+@@ -121,7 +148,7 @@ private struct ComputerOptionsView: View {
                                          .font(.caption)
                                          .foregroundStyle(.secondary)
                                      if item.id == pairing.preferredID, item.id != computer.id {
@@ -260,7 +453,7 @@ index 39d2334..bd9a417 100644
                                              .font(.caption)
                                              .foregroundStyle(.orange)
                                      }
-@@ -140,44 +152,44 @@ private struct ComputerOptionsView: View {
+@@ -140,44 +167,44 @@ private struct ComputerOptionsView: View {
                      Button {
                          addingComputer = true
                      } label: {
@@ -322,10 +515,10 @@ index 39d2334..bd9a417 100644
          }
 diff --git a/ios/PhoneBox/PhoneBox/ScreenSharingView.swift b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
 new file mode 100644
-index 0000000..766c3d6
+index 0000000..806f277
 --- /dev/null
 +++ b/ios/PhoneBox/PhoneBox/ScreenSharingView.swift
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,306 @@
 +import SwiftUI
 +import UIKit
 +import PhoneBoxKit
@@ -350,8 +543,12 @@ index 0000000..766c3d6
 +    @State private var fill = false
 +    @State private var showingKeyboard = false
 +    @State private var keyboardText = ""
++    @State private var viewingFavorite = false
++    @State private var didAutoStart = false
++    private let autoFavorite: Bool
 +
-+    init(computer: PairedComputer) {
++    init(computer: PairedComputer, autoFavorite: Bool = false) {
++        self.autoFavorite = autoFavorite
 +        _client = State(initialValue: AgentClient(computer: computer))
 +    }
 +
@@ -406,10 +603,7 @@ index 0000000..766c3d6
 +            } else {
 +                VStack(alignment: .leading, spacing: 12) {
 +                    Text("Conecte aqui. No Windows, abra o menu do PhoneBox, escolha Compartilhar janela com iPad ou Android e autorize o iPad.")
-+                    Button("Conectar") {
-+                        status = "Solicitando acesso…"
-+                        viewingToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
-+                    }
++                    Button(autoFavorite ? "Abrir favorita" : "Conectar") { connect(favorite: autoFavorite) }
 +                    .buttonStyle(.borderedProminent)
 +                    if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(.secondary) }
 +                }
@@ -418,12 +612,24 @@ index 0000000..766c3d6
 +            }
 +        }
 +        .padding(10)
++        .onAppear {
++            if autoFavorite && !didAutoStart {
++                didAutoStart = true
++                connect(favorite: true)
++            }
++        }
 +        .onChange(of: mode) { _ in stopViewing() }
 +        .onDisappear { stopViewing() }
 +        .task(id: activeToken) {
 +            if let activeToken { await watchWindow(token: activeToken) }
 +        }
 +        .sheet(isPresented: $showingKeyboard) { keyboard }
++    }
++
++    private func connect(favorite: Bool) {
++        viewingFavorite = favorite
++        status = "Solicitando acesso…"
++        viewingToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
 +    }
 +
 +    private var keyboard: some View {
@@ -501,7 +707,7 @@ index 0000000..766c3d6
 +        status = "Conectando…"
 +        var connected = false
 +        while !Task.isCancelled {
-+            let path = connected ? "/api/bridge/screen/frame" : "/api/bridge/screen/session"
++            let path = connected ? "/api/bridge/screen/frame" : viewingFavorite ? "/api/bridge/screen/session?favorite=1" : "/api/bridge/screen/session"
 +            let reply = await client.request(method: "GET", pathAndQuery: path, screenCode: token)
 +            guard !Task.isCancelled, activeToken == token else { return }
 +            switch reply?.status {
@@ -519,6 +725,8 @@ index 0000000..766c3d6
 +            case 404: stopViewing("Abra o agente atualizado do PhoneBox no Windows."); return
 +            case 409: status = "Outra solicitação está aguardando. Tente novamente em instantes."
 +            case 410: stopViewing("A janela foi fechada ou o compartilhamento terminou."); return
++            case 412: stopViewing("No Windows, selecione uma janela e clique em Favoritar janela."); return
++            case 424: stopViewing("Janela indisponível. Abra ou restaure a favorita no PC."); return
 +            case 429: break
 +            default:
 +                frame = nil
@@ -778,7 +986,7 @@ index 0000000..9f9e8d1
 +    }
 +}
 diff --git a/ios/PhoneBox/project.yml b/ios/PhoneBox/project.yml
-index a62c9b9..82c258d 100644
+index a62c9b9..6b8cdf6 100644
 --- a/ios/PhoneBox/project.yml
 +++ b/ios/PhoneBox/project.yml
 @@ -27,9 +27,10 @@ targets:
@@ -790,8 +998,8 @@ index a62c9b9..82c258d 100644
 -        CFBundleVersion: "1"
 +        CFBundleDisplayName: PhoneBox Tela
 +        CFBundleDevelopmentRegion: pt-BR
-+        CFBundleShortVersionString: "0.2.2"
-+        CFBundleVersion: "4"
++        CFBundleShortVersionString: "0.2.3"
++        CFBundleVersion: "5"
          LSRequiresIPhoneOS: true
          UILaunchScreen: {}
          UIRequiresFullScreen: true
@@ -810,8 +1018,8 @@ index a62c9b9..82c258d 100644
          PRODUCT_NAME: PhoneBox
 -        MARKETING_VERSION: "0.1.0"
 -        CURRENT_PROJECT_VERSION: "1"
-+        MARKETING_VERSION: "0.2.2"
-+        CURRENT_PROJECT_VERSION: "4"
++        MARKETING_VERSION: "0.2.3"
++        CURRENT_PROJECT_VERSION: "5"
          SWIFT_VERSION: "5.0"
          TARGETED_DEVICE_FAMILY: "1,2"
          GENERATE_INFOPLIST_FILE: NO
